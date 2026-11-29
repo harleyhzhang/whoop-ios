@@ -33,9 +33,12 @@ struct DashboardRepository {
                    d.sleep_start_at, d.sleep_end_at, d.sleep_start_minute,
                    d.sleep_end_minute, d.sleep_need_minutes,
                    d.sleep_consistency_percentage,
-                   d.sleep_efficiency_percentage, d.sleep_sufficiency_percentage
+                   d.sleep_efficiency_percentage, d.sleep_sufficiency_percentage,
+                   COALESCE(p.breaths_per_minute, o.respiratory_rate)
             FROM daily_health_metric d
             LEFT JOIN whoop_official_daily_metric o ON o.date_key = d.date_key
+            LEFT JOIN whoop_daily_respiratory_metric p
+              ON p.date_key = d.date_key AND p.sleep_id IS d.sleep_id
             LEFT JOIN whoop_daily_recovery_metric r ON r.date_key = d.date_key
             WHERE d.source NOT LIKE 'whoop5_local_%'
                OR (d.sleep_score IS NOT NULL
@@ -189,7 +192,8 @@ struct DashboardRepository {
             sleepNeedMinutes: doubleColumn(statement, 16),
             sleepConsistencyPercentage: doubleColumn(statement, 17),
             sleepEfficiencyPercentage: doubleColumn(statement, 18),
-            sleepSufficiencyPercentage: doubleColumn(statement, 19)
+            sleepSufficiencyPercentage: doubleColumn(statement, 19),
+            respiratoryRateBPM: doubleColumn(statement, 20)
         )
     }
 

@@ -24,6 +24,7 @@ enum Theme {
         static let steps = Color(red: 0.64, green: 0.56, blue: 0.86)
         static let sleep = Color(red: 0.39, green: 0.69, blue: 1.0)
         static let strain = Color.blue
+        static let respiratory = Color.teal
 
         /// Heart-rate zones 1 through 5.
         static let zones: [Color] = [

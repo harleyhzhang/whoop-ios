@@ -27,7 +27,8 @@ struct DashboardCardProjection {
                 day: key, sleep: record?.sleepScore, recovery: recovery[key]?.score,
                 strain: strain[key]?.score, steps: steps[key].map { Double($0.stepCount) },
                 duration: record?.sleepDurationMinutes, hrv: record?.hrvRMSSDMilliseconds,
-                rhr: record?.restingHeartRateBPM, localStrain: strain[key]?.estimate
+                rhr: record?.restingHeartRateBPM, localStrain: strain[key]?.estimate,
+                respiratory: record?.respiratoryRateBPM
             )
         }
         guard let date = published.date else {
@@ -40,7 +41,8 @@ struct DashboardCardProjection {
             strain: strain[key]?.score, steps: published.steps.map { Double($0.stepCount) },
             duration: published.health?.sleepDurationMinutes,
             hrv: published.health?.hrvRMSSDMilliseconds,
-            rhr: published.health?.restingHeartRateBPM, localStrain: strain[key]?.estimate
+            rhr: published.health?.restingHeartRateBPM, localStrain: strain[key]?.estimate,
+            respiratory: published.health?.respiratoryRateBPM ?? health[key]?.respiratoryRateBPM
         )
     }
 }

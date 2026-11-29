@@ -11,6 +11,7 @@ struct HealthDay: Decodable, Identifiable {
     let hrv: Double?
     let rhr: Double?
     let localStrain: StrainEstimate?
+    var respiratory: Double? = nil
     var id: String { day }
     var date: Date { DayKey.date(from: day, timeZone: .current) ?? .distantPast }
 
@@ -23,12 +24,13 @@ struct HealthDay: Decodable, Identifiable {
         case .sleep: sleep
         case .recovery: recovery
         case .strain: strain
+        case .respiratory: respiratory
         }
     }
 }
 
 enum HealthMetric: String, CaseIterable, Identifiable {
-    case steps, duration, hrv, rhr, sleep, recovery, strain
+    case steps, duration, hrv, rhr, sleep, recovery, strain, respiratory
     var id: Self { self }
     var title: String {
         switch self {
@@ -39,6 +41,7 @@ enum HealthMetric: String, CaseIterable, Identifiable {
         case .sleep: "Sleep"
         case .recovery: "Recovery"
         case .strain: "Strain"
+        case .respiratory: "Resp. rate"
         }
     }
     var symbol: String {
@@ -49,6 +52,7 @@ enum HealthMetric: String, CaseIterable, Identifiable {
         case .rhr, .recovery: "heart.fill"
         case .sleep: "moon.fill"
         case .strain: "figure.run"
+        case .respiratory: "lungs.fill"
         }
     }
     var color: Color {
@@ -60,6 +64,7 @@ enum HealthMetric: String, CaseIterable, Identifiable {
         case .sleep: Theme.Palette.sleep
         case .recovery: Theme.Palette.muted
         case .strain: Theme.Palette.strain
+        case .respiratory: Theme.Palette.respiratory
         }
     }
     func color(for value: Double?) -> Color {
@@ -70,6 +75,7 @@ enum HealthMetric: String, CaseIterable, Identifiable {
         switch self {
         case .hrv: "ms"
         case .rhr: "bpm"
+        case .respiratory: "rpm"
         default: ""
         }
     }
@@ -83,6 +89,7 @@ enum HealthMetric: String, CaseIterable, Identifiable {
             let minutes = Int(value.rounded())
             return "\(minutes / 60)h \(minutes % 60)m"
         case .hrv, .rhr: return "\(Int(value.rounded()))"
+        case .respiratory: return String(format: "%.1f", value)
         }
     }
 }

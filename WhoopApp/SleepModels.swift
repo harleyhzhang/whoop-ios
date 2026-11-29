@@ -51,6 +51,9 @@ struct DailyHealthRecord: Codable, Hashable, Identifiable, Sendable {
     /// models can recover fields this version does not yet materialize.
     let sourceSleepPayloadJSON: String?
     let sourceRecoveryPayloadJSON: String?
+    /// Breaths per minute while asleep: the local nightly estimate, or WHOOP's
+    /// published value for imported days. Display projection only.
+    var respiratoryRateBPM: Double?
 
     init(
         dateKey: String,
@@ -74,7 +77,8 @@ struct DailyHealthRecord: Codable, Hashable, Identifiable, Sendable {
         sleepEfficiencyPercentage: Double? = nil,
         sleepSufficiencyPercentage: Double? = nil,
         sourceSleepPayloadJSON: String? = nil,
-        sourceRecoveryPayloadJSON: String? = nil
+        sourceRecoveryPayloadJSON: String? = nil,
+        respiratoryRateBPM: Double? = nil
     ) {
         self.dateKey = dateKey
         self.sleepScore = sleepScore
@@ -98,6 +102,7 @@ struct DailyHealthRecord: Codable, Hashable, Identifiable, Sendable {
         self.sleepSufficiencyPercentage = sleepSufficiencyPercentage
         self.sourceSleepPayloadJSON = sourceSleepPayloadJSON
         self.sourceRecoveryPayloadJSON = sourceRecoveryPayloadJSON
+        self.respiratoryRateBPM = respiratoryRateBPM
     }
 
     var id: String { dateKey }

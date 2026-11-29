@@ -77,6 +77,7 @@ extension WhoopStore {
             backfillLocalSleepScoresIfNeeded()
             rebuildWakeAnchoredStepDaysIfNeeded()
             rebuildRecoveryMetricsIfNeeded()
+            deriveMissingRespiratoryRates()
         }
         if runBackgroundDecoding {
             backfillVersion26PPG()
@@ -193,6 +194,9 @@ extension WhoopStore {
             if let database { sqlite3_close(database) }
             database = nil
             return .failure(failure)
+        }
+        if sqlite3_exec(openedDatabase, WhoopRespiratoryRate.schema, nil, nil, nil) != SQLITE_OK {
+            Self.logger.error("Respiratory rate table unavailable; collection continues")
         }
         if let versionBeforeMigration,
             versionBeforeMigration > 0,
