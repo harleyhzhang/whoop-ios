@@ -61,7 +61,7 @@ struct MetricChart: View {
             return "\(minutes / 60)h \(minutes % 60)m"
         case .sleep, .recovery: return "\(Int(value.rounded()))%"
         case .hrv, .rhr: return String(Int(value.rounded()))
-        case .strain: return String(format: "%.1f", value)
+        case .strain, .respiratory: return String(format: "%.1f", value)
         }
     }
 

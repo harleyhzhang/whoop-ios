@@ -35,7 +35,8 @@ enum DemoHistory {
                     hrvRMSSDMilliseconds: 62 + 10 * wave(day, 13, 0.3),
                     restingHeartRateBPM: 54 - 3 * wave(day, 13, 0.3),
                     sleepID: nil, cycleID: nil, source: "demo", sourceArchive: nil,
-                    sourceUpdatedAt: key
+                    sourceUpdatedAt: key,
+                    respiratoryRateBPM: 17.9 + 0.4 * wave(day, 5, 0.8)
                 ))
             steps.append(
                 DailyStepRecord(

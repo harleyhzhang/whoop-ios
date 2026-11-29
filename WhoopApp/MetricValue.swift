@@ -22,7 +22,7 @@ struct MetricValue: View {
                 "\(number(String(minutes / 60)))\(unit("h")) \(number(String(minutes % 60)))\(unit("m"))")
         case .sleep, .recovery:
             return Text("\(number(String(Int(value.rounded()))))\(unit("%"))")
-        case .hrv, .rhr:
+        case .hrv, .rhr, .respiratory:
             return Text("\(number(metric.formatted(value)))\(unit(metric.unit.uppercased()))")
         case .steps, .strain:
             return number(metric.formatted(value))
