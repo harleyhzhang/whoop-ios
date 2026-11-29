@@ -93,6 +93,53 @@ final class WhoopRespiratoryRateTests: XCTestCase {
         XCTAssertNil(rates["2026-11-29"] ?? nil, "An estimate for a replaced sleep must not show")
     }
 
+    func testBackfillReachesEveryOlderNightInBoundedPasses() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = WhoopStore(
+            databaseURL: directory.appendingPathComponent("sleep.sqlite3"),
+            runBackgroundDecoding: false
+        )
+        defer { store.shutdownForTesting() }
+
+        let nights = 25
+        let values = (1...nights).map { day in
+            let key = String(format: "2026-10-%02d", day)
+            return "('\(key)', 'sleep-\(day)', 'whoop5_local_test', '\(key)T12:00:00Z', 0, "
+                + "'\(key)T03:00:00Z', '\(key)T11:00:00Z')"
+        }
+        let inserted = store.queue.sync {
+            store.execute(
+                """
+                INSERT INTO daily_health_metric
+                    (date_key, sleep_id, source, source_updated_at, imported_at, sleep_start_at, sleep_end_at)
+                VALUES \(values.joined(separator: ", "))
+                """)
+        }
+        XCTAssertTrue(inserted)
+
+        let first = store.queue.sync { store.deriveMissingRespiratoryRates(limit: 10) }
+        XCTAssertEqual(first.scanned, 10)
+        XCTAssertEqual(first.oldestDateKey, "2026-10-16")
+
+        store.queue.sync { store.deriveAllMissingRespiratoryRates(limit: 10) }
+        for _ in 0..<10 { store.queue.sync {} }
+        let examined = store.queue.sync { () -> Int in
+            var statement: OpaquePointer?
+            guard let database = store.database,
+                sqlite3_prepare_v2(
+                    database, "SELECT COUNT(*) FROM whoop_daily_respiratory_metric", -1, &statement, nil)
+                    == SQLITE_OK,
+                let statement
+            else { return -1 }
+            defer { sqlite3_finalize(statement) }
+            guard sqlite3_step(statement) == SQLITE_ROW else { return -1 }
+            return Int(sqlite3_column_int64(statement, 0))
+        }
+        XCTAssertEqual(examined, nights, "Every local night is examined, not only the newest pass")
+    }
+
     func testRespiratoryCardFormatsOneDecimal() {
         XCTAssertEqual(HealthMetric.respiratory.formatted(17.94), "17.9")
         XCTAssertEqual(HealthMetric.respiratory.unit, "rpm")

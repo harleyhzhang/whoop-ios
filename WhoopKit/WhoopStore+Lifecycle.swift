@@ -77,7 +77,7 @@ extension WhoopStore {
             backfillLocalSleepScoresIfNeeded()
             rebuildWakeAnchoredStepDaysIfNeeded()
             rebuildRecoveryMetricsIfNeeded()
-            deriveMissingRespiratoryRates()
+            deriveAllMissingRespiratoryRates()
         }
         if runBackgroundDecoding {
             backfillVersion26PPG()
