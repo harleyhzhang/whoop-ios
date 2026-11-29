@@ -5,11 +5,31 @@ import SQLite3
 /// Nightly respiratory rate for locally published nights. Values live in their
 /// own derived table so the published sleep rows are never rewritten.
 extension WhoopStore {
-    /// Fills nights with no current-version estimate, newest first. Each night
-    /// reads only its own sleep window, so a pass stays bounded by `limit`.
+    /// Fills every night with no current-version estimate, newest first, one
+    /// bounded pass per store-queue turn so collection writes interleave. Each
+    /// pass resumes below the oldest night the previous one examined, so a night
+    /// whose samples cannot be read never stalls the nights before it.
+    func deriveAllMissingRespiratoryRates(limit: Int = 30) {
+        deriveRespiratoryRatePass(limit: limit, before: nil)
+    }
+
+    private func deriveRespiratoryRatePass(limit: Int, before: String?) {
+        let pass = deriveMissingRespiratoryRates(limit: limit, before: before)
+        guard pass.scanned >= limit, let oldest = pass.oldestDateKey else { return }
+        queue.async { [self] in
+            deriveRespiratoryRatePass(limit: limit, before: oldest)
+        }
+    }
+
+    /// One pass: up to `limit` nights without a current-version estimate,
+    /// newest first, strictly older than `before` when given. Each night reads
+    /// only its own sleep window, so a pass stays bounded by `limit`.
     @discardableResult
-    func deriveMissingRespiratoryRates(limit: Int = 30) -> Int {
-        guard let database else { return 0 }
+    func deriveMissingRespiratoryRates(
+        limit: Int = 30,
+        before: String? = nil
+    ) -> (written: Int, scanned: Int, oldestDateKey: String?) {
+        guard let database else { return (0, 0, nil) }
         let sql = """
             SELECT d.date_key, d.sleep_id, d.sleep_start_at, d.sleep_end_at
             FROM daily_health_metric d
@@ -20,6 +40,7 @@ extension WhoopStore {
               AND (p.date_key IS NULL
                    OR p.algorithm_version != ?
                    OR p.sleep_id IS NOT d.sleep_id)
+              AND (? IS NULL OR d.date_key < ?)
             ORDER BY d.date_key DESC
             LIMIT ?
             """
@@ -33,7 +54,12 @@ extension WhoopStore {
         do {
             nights = try SQLiteRead.rows(
                 database, sql: sql,
-                bindings: [.integer(Int64(WhoopRespiratoryRate.algorithmVersion)), .integer(Int64(limit))]
+                bindings: [
+                    .integer(Int64(WhoopRespiratoryRate.algorithmVersion)),
+                    before.map { .text($0) } ?? .null,
+                    before.map { .text($0) } ?? .null,
+                    .integer(Int64(limit)),
+                ]
             ) { statement in
                 guard let dateKey = textColumn(statement, 0),
                     let start = textColumn(statement, 2).flatMap(Self.parseISO8601),
@@ -43,7 +69,7 @@ extension WhoopStore {
             }
         } catch {
             Self.logger.error("Respiratory rate scan failed: \(error.localizedDescription, privacy: .public)")
-            return 0
+            return (0, 0, nil)
         }
         var written = 0
         for night in nights.compactMap({ $0 }) {
@@ -59,7 +85,7 @@ extension WhoopStore {
                 written += 1
             }
         }
-        return written
+        return (written, nights.count, nights.compactMap { $0 }.last?.dateKey)
     }
 
     private func storeRespiratoryRate(
