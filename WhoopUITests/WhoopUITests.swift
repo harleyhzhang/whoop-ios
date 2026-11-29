@@ -21,11 +21,13 @@ final class WhoopUITests: XCTestCase {
         app.swipeUp()
         XCTAssertTrue(app.staticTexts["Recovery"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["RHR"].firstMatch.exists)
-        XCTAssertFalse(app.staticTexts["HRV"].firstMatch.exists)
-        XCTAssertFalse(app.descendants(matching: .any)["card.hrv"].exists)
-        for metric in ["rhr", "sleep", "recovery", "strain"] {
+        XCTAssertTrue(app.staticTexts["HRV"].firstMatch.exists)
+        for metric in ["hrv", "rhr", "sleep", "recovery", "strain"] {
             XCTAssertTrue(app.descendants(matching: .any)["card.\(metric)"].exists)
         }
+        app.swipeUp()
+        XCTAssertTrue(app.descendants(matching: .any)["card.respiratory"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.staticTexts["Resp. rate"].firstMatch.exists)
 
         let batteries = app.otherElements["whoop.batteries"]
         XCTAssertTrue(batteries.exists)

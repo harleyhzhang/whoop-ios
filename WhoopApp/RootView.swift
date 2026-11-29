@@ -124,7 +124,9 @@ struct RootView: View {
                                 repeating: GridItem(.flexible(), spacing: Theme.Layout.spacing),
                                 count: typeSize.isAccessibilitySize ? 1 : 2), spacing: Theme.Layout.spacing
                         ) {
-                            ForEach([HealthMetric.steps, .duration, .rhr, .sleep, .recovery, .strain]) { metric in
+                            ForEach([
+                                HealthMetric.steps, .duration, .hrv, .rhr, .sleep, .recovery, .strain, .respiratory,
+                            ]) { metric in
                                 MetricCard(metric: metric, selected: projection.selected, days: projection.days)
                                     .accessibilityIdentifier("card.\(metric.rawValue)")
                             }

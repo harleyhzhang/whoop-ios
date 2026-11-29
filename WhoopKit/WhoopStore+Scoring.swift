@@ -388,7 +388,10 @@ extension WhoopStore {
                     execute("ROLLBACK")
                 }
             }
-            if newest != nil { rebuildRecoveryMetricsIfNeeded(force: true) }
+            if newest != nil {
+                rebuildRecoveryMetricsIfNeeded(force: true)
+                deriveMissingRespiratoryRates()
+            }
 
             return WhoopSleepSnapshot(
                 isSleeping: false,
