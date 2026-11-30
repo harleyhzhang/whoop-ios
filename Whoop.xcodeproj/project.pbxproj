@@ -100,6 +100,7 @@
 		8FE7F74482522A041C3AEE62 /* WhoopStore+Ingest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 595A77B9A03D32069E3059FA /* WhoopStore+Ingest.swift */; };
 		92BAB704E407AAD96871E29E /* WhoopFrameReassembler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 653059667A13B18E9FBFF2CA /* WhoopFrameReassembler.swift */; };
 		952B299E3AEF5753A6459850 /* WhoopHistoricalRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8423A89AF6258BF04ED303F9 /* WhoopHistoricalRecovery.swift */; };
+		9A48A32D61C5045593B10BAB /* HarleyTelemetry.m in Sources */ = {isa = PBXBuildFile; fileRef = C2C2E2BEFDDC6EAE435C372C /* HarleyTelemetry.m */; };
 		9C82A93B9453F5BFF6E967FD /* WhoopPacketPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 091534E0E69A987910B4FF86 /* WhoopPacketPersistenceTests.swift */; };
 		9D59D56BC23D6C4B6A6E25D6 /* ChartValueScaleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58551372AE696587E7788ED1 /* ChartValueScaleTests.swift */; };
 		9FC58F68D6706A9DCB7FFD87 /* WhoopMotionReassemblerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AB759D22E111069741DB8BF /* WhoopMotionReassemblerTests.swift */; };
@@ -143,6 +144,7 @@
 		E03F409B887C4878E9B39FC5 /* WhoopPowerPackMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 940B7D2ABB3B510F626B75F3 /* WhoopPowerPackMonitor.swift */; };
 		E064C613D58AE73D9642DDF4 /* WhoopStore+Lifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E047CEA37EED2D4276C2DBD /* WhoopStore+Lifecycle.swift */; };
 		E1EE954B5F95D0A7A5F4CA76 /* WhoopMotionCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF8E1FB09FFD8585F56CF5C0 /* WhoopMotionCapture.swift */; };
+		E641EFF7333F95B34C212C8D /* JankTelemetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFF44CA4F4C6A32B2524D5DB /* JankTelemetryTests.swift */; };
 		E7E75A21FD591B37AB3AFF57 /* WhoopStore+Scoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA8135191F79E9179B3ED69F /* WhoopStore+Scoring.swift */; };
 		E881A03B90375986D1311159 /* WhoopLaunchOverrides.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4698E5BCD0FBABAFB2EECE60 /* WhoopLaunchOverrides.swift */; };
 		E8D744B42B0C027CEE641F79 /* WhoopDailyExportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E682DBA7CA896BABC2122F1 /* WhoopDailyExportTests.swift */; };
@@ -309,6 +311,7 @@
 		BDB02B6E14BB535E1C73F894 /* DashboardComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardComponents.swift; sourceTree = "<group>"; };
 		BEAC471E3C641485BA1F3B51 /* WhoopSleepSessionPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopSleepSessionPolicy.swift; sourceTree = "<group>"; };
 		C165A98B62EE4209E32AD60C /* WhoopSleepDiagnosticsBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopSleepDiagnosticsBuilder.swift; sourceTree = "<group>"; };
+		C2C2E2BEFDDC6EAE435C372C /* HarleyTelemetry.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = HarleyTelemetry.m; sourceTree = "<group>"; };
 		C35BAF439E3C4D12E974672B /* RecordedTimeZone.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordedTimeZone.swift; sourceTree = "<group>"; };
 		C4843CF94FC4CFFDC75D6444 /* SummaryRing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryRing.swift; sourceTree = "<group>"; };
 		C8522DD0AF81FD181773BC93 /* MetricCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricCard.swift; sourceTree = "<group>"; };
@@ -336,6 +339,7 @@
 		F5B4692CA43971D5C80BC153 /* StoreMetadataRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreMetadataRepository.swift; sourceTree = "<group>"; };
 		FD8385944155B8CDCBFA8B54 /* WhoopQuietUpPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhoopQuietUpPolicyTests.swift; sourceTree = "<group>"; };
 		FED2CFA63C2435C598133A47 /* WhoopDeploymentHealthReporter+Rollback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WhoopDeploymentHealthReporter+Rollback.swift"; sourceTree = "<group>"; };
+		FFF44CA4F4C6A32B2524D5DB /* JankTelemetryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JankTelemetryTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -509,6 +513,7 @@
 				61F8694E6502A9D789E27FC5 /* WhoopApp.swift */,
 				B5F71F83005A42B857C6ECE7 /* WhoopCollectionMonitor.swift */,
 				4698E5BCD0FBABAFB2EECE60 /* WhoopLaunchOverrides.swift */,
+				E17A5D0C9FF007892DF59678 /* Telemetry */,
 			);
 			path = WhoopApp;
 			sourceTree = "<group>";
@@ -521,6 +526,7 @@
 				01C26EE933532DC51A3D8234 /* DashboardCardProjectionTests.swift */,
 				7ACFBF5BFE1C6F02657D9BBB /* DayKeyTests.swift */,
 				75424328D6B666DAFB57150C /* HealthHistoryModelTests.swift */,
+				FFF44CA4F4C6A32B2524D5DB /* JankTelemetryTests.swift */,
 				340C5D340A902C8B669ADAD9 /* LocalStrainRepositoryTests.swift */,
 				E0BE603D33A21C707B591066 /* StrainEngineTests.swift */,
 				3C850AE4D9E6492BF95C0630 /* StrainTimeZoneTests.swift */,
@@ -561,6 +567,14 @@
 				1CDD1B0857F4AE78E2C12197 /* WhoopTransportPipelineTests.swift */,
 			);
 			path = WhoopTests;
+			sourceTree = "<group>";
+		};
+		E17A5D0C9FF007892DF59678 /* Telemetry */ = {
+			isa = PBXGroup;
+			children = (
+				C2C2E2BEFDDC6EAE435C372C /* HarleyTelemetry.m */,
+			);
+			path = Telemetry;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -754,6 +768,7 @@
 				533724D9B320BD048843B801 /* DayKey.swift in Sources */,
 				6EF09EBDF47772BC1226FB37 /* DemoHistory.swift in Sources */,
 				1971DC7C6EC9438C5019FD72 /* GeneratedModelFeatures.swift in Sources */,
+				9A48A32D61C5045593B10BAB /* HarleyTelemetry.m in Sources */,
 				80742FDD3B517BE0440A3DEE /* HealthHistoryModel.swift in Sources */,
 				3F754723A0EF893F93B5311E /* LocalStrainRepository.swift in Sources */,
 				17817EF0F2538B0CEC79D474 /* MetricCard.swift in Sources */,
@@ -862,6 +877,7 @@
 				78AA67A37AB7DAE20098711E /* DashboardCardProjectionTests.swift in Sources */,
 				B9D9B3AE344C38BA30E3FA5D /* DayKeyTests.swift in Sources */,
 				6850CF72B0BD031A961849C9 /* HealthHistoryModelTests.swift in Sources */,
+				E641EFF7333F95B34C212C8D /* JankTelemetryTests.swift in Sources */,
 				D95FA617EB55E1C797E752E5 /* LocalStrainRepositoryTests.swift in Sources */,
 				B18AA128BEA741589A5916F6 /* StrainEngineTests.swift in Sources */,
 				A9893940E6370FB256C9E804 /* StrainTimeZoneTests.swift in Sources */,
