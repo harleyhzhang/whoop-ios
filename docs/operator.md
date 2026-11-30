@@ -196,3 +196,18 @@ After verified initialization, history retries every 90 seconds until a recent
 durable sample arrives. Raw stored timestamps and completion gates stay intact.
 Bounded lifecycle events distinguish initialization requested from readback
 verified. Reference wire contract: [WHOOP 5 clock commands](https://docs.rs/poop/latest/poop/protocol/enum.Command.html#variant.SetClock).
+
+## Jank telemetry
+
+The app compiles in the same `HarleyTelemetry` runtime as the maintainer's
+sideloaded apps (`WhoopApp/Telemetry/HarleyTelemetry.m`, vendored; keep it in
+sync with the shared copy). It installs itself at launch and records only
+numbers, fixed labels and view-controller class names: frame hitches while the
+UI is in use (2.5 s after a touch, 1.6 s after a screen appears), layout jumps,
+main-thread hangs of 250 ms or more, slow screen appears and any MetricKit
+payloads. Nothing runs per frame while idle. Reports are
+`Library/Caches/HarleyTelemetry/<start>-<pid>.json` (newest 12), flushed on
+resign-active/background and 20 s after activity, so they are not part of the
+data backup. Read them from the server with the sideload pull tool and the
+phone's bundle identifier (`com.clintonst.sideload.sleep`).
+`WhoopTests/JankTelemetryTests` proves the runtime is linked and writes a report.
