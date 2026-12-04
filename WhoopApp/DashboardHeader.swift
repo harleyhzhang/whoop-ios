@@ -26,6 +26,8 @@ struct DashboardHeader: View {
     let powerPackBatteryLevel: Int?
     var isPowerPackConnected = true
     var openHistory: () -> Void = {}
+    var pairNewStrap: () -> Void = {}
+    @State private var confirmingPair = false
 
     var body: some View {
         HStack {
@@ -71,6 +73,12 @@ struct DashboardHeader: View {
                     WhoopBatteryPercentIcon(level: batteryLevel, isCharging: isCharging)
                         .opacity(isConnected ? 1 : Theme.Layout.staleOpacity)
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { confirmingPair = true }
+                .confirmationDialog("", isPresented: $confirmingPair) {
+                    Button("Pair new WHOOP", action: pairNewStrap)
+                }
+                .accessibilityIdentifier("whoop.strap")
 
                 HStack(spacing: 3) {
                     PowerPackStatusImage(batteryLevel: isPowerPackConnected ? powerPackBatteryLevel : nil)

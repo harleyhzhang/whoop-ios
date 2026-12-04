@@ -41,6 +41,8 @@ final class WhoopCollector: NSObject {
     @ObservationIgnored private var helloOutstanding = false
     @ObservationIgnored private var helloAttemptID: UUID?
     @ObservationIgnored private var commandSequence: UInt8 = 1
+    /// The strap being replaced; ignored until the new one bonds.
+    @ObservationIgnored private var replacedPeripheralID: UUID?
     @ObservationIgnored private var lastTelemetryCacheWriteAt: Date?
     @ObservationIgnored private var realtimeKeepaliveTask: Task<Void, Never>?
     @ObservationIgnored private var historicalRefreshTask: Task<Void, Never>?
@@ -350,6 +352,7 @@ final class WhoopCollector: NSObject {
             return
         }
         let connected = central.retrieveConnectedPeripherals(withServices: [whoop5Service])
+            .filter { $0.identifier != replacedPeripheralID }
         if let first = connected.first {
             record("Found an existing system connection: \(first.identifier.uuidString)")
             connect(first, description: "system-connected WHOOP")
@@ -357,6 +360,22 @@ final class WhoopCollector: NSObject {
         }
         record("Scanning for WHOOP 5 advertisements")
         central.scanForPeripherals(withServices: nil, options: nil)
+    }
+
+    /// Forgets the saved strap and scans for a different one. iOS shows its
+    /// pairing prompt when the new strap bonds.
+    func pairNewStrap() {
+        if let saved = UserDefaults.standard.string(forKey: knownPeripheralKey) {
+            replacedPeripheralID = UUID(uuidString: saved)
+        } else {
+            replacedPeripheralID = peripheral?.identifier
+        }
+        UserDefaults.standard.removeObject(forKey: knownPeripheralKey)
+        UserDefaults.standard.set(false, forKey: confirmedBondKey)
+        batteryState = WhoopBatteryState()
+        heartRate = nil
+        record("Pairing a new WHOOP; ignoring \(replacedPeripheralID?.uuidString ?? "none")")
+        startScan()
     }
 
     private func connect(_ candidate: CBPeripheral, description: String) {
@@ -766,6 +785,7 @@ extension WhoopCollector: @preconcurrency CBCentralManagerDelegate {
                 whoopServiceUUID: whoop5Service.uuidString
             )
         else { return }
+        guard peripheral.identifier != replacedPeripheralID else { return }
         deviceName = advertisedName ?? peripheral.name ?? "WHOOP"
         record(
             "Discovered \(deviceName), RSSI \(RSSI), services \(advertised.map(\.uuidString).joined(separator: ", "))")
@@ -893,6 +913,7 @@ extension WhoopCollector: @preconcurrency CBPeripheralDelegate {
         } else {
             handshakePhase = .acknowledged
             UserDefaults.standard.set(true, forKey: confirmedBondKey)
+            replacedPeripheralID = nil
             record("CLIENT_HELLO acknowledged; encrypted bond established")
             subscribeAfterHandshake()
         }
