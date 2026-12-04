@@ -325,6 +325,7 @@ final class WhoopCollector: NSObject {
         historicalWatchdogTask = nil
         refreshSleepSnapshot(force: true, allowAutomaticFinalization: true)
         scheduleHistoricalSync()
+        NotificationCenter.default.post(name: .whoopHistoryOffloadCompleted, object: nil)
     }
 
     func startScan() {

@@ -3,6 +3,8 @@ import Foundation
 
 extension Notification.Name {
     static let whoopDailyHealthUpdated = Notification.Name("whoopDailyHealthUpdated")
+    /// Posted after each completed strap history pull, foreground or background.
+    static let whoopHistoryOffloadCompleted = Notification.Name("whoopHistoryOffloadCompleted")
 }
 
 enum WhoopHealthHistoryUpdate: Sendable {

@@ -1,7 +1,10 @@
 import Foundation
+import UIKit
 
 /// Pushes the last week of dashboard numbers and strap status to the website's
-/// Convex copy. Throttled and skipped when nothing changed to keep writes cheap.
+/// Convex copy, in the foreground and on background strap syncs.
+/// New day numbers go out within a minute; status-only changes (heart rate,
+/// battery) at most every 15 minutes.
 @MainActor
 final class WebSync {
     static let shared = WebSync()
@@ -29,21 +32,21 @@ final class WebSync {
         let status: Status
     }
 
-    private static let interval: TimeInterval = 5 * 60
+    private static let dayChangeGap: TimeInterval = 60
+    private static let statusGap: TimeInterval = 15 * 60
     private let config: Config? = Bundle.main.url(forResource: "whoop-web-config", withExtension: "json")
         .flatMap { try? Data(contentsOf: $0) }
         .flatMap { try? JSONDecoder().decode(Config.self, from: $0) }
     private var lastSentAt: Date?
     private var lastBody: Body?
+    private var inFlight = false
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
 
-    /// `force` skips the interval: used when a new score lands or the app leaves
-    /// the screen, so a short visit never leaves the site with pre-score numbers.
-    func push(days: [HealthDay], status: Status, now: Date = .now, force: Bool = false) {
-        guard let config else { return }
+    func push(days: [HealthDay], status: Status, now: Date = .now) {
+        guard let config, !inFlight else { return }
         // Skip until history has loaded; an empty snapshot would blank the site.
         guard days.dropLast().contains(where: { $0.sleep != nil || $0.strain != nil || $0.steps != nil })
         else { return }
-        if !force, let lastSentAt, now.timeIntervalSince(lastSentAt) < Self.interval { return }
         let body = Body(
             days: days.suffix(7).map {
                 Day(
@@ -51,17 +54,35 @@ final class WebSync {
                     steps: $0.steps, duration: $0.duration, hrv: $0.hrv, rhr: $0.rhr)
             },
             status: status)
-        guard body != lastBody, let data = try? JSONEncoder().encode(body) else { return }
+        guard body != lastBody else { return }
+        let gap = body.days != lastBody?.days ? Self.dayChangeGap : Self.statusGap
+        if let lastSentAt, now.timeIntervalSince(lastSentAt) < gap { return }
+        guard let data = try? JSONEncoder().encode(body) else { return }
         var request = URLRequest(url: config.siteURL.appending(path: "v1/web/sync"))
         request.httpMethod = "POST"
         request.httpBody = data
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.setValue("Bearer \(config.syncToken)", forHTTPHeaderField: "authorization")
-        lastSentAt = now
+        inFlight = true
+        // Background strap wakes are short; ask iOS for time to finish the upload.
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Website sync") { [weak self] in
+            Task { @MainActor in self?.endBackgroundTask() }
+        }
         Task {
             let ok = (try? await URLSession.shared.data(for: request))
                 .map { ($0.1 as? HTTPURLResponse)?.statusCode == 200 } ?? false
-            if ok { lastBody = body } else { lastSentAt = nil }
+            if ok {
+                lastBody = body
+                lastSentAt = now
+            }
+            inFlight = false
+            endBackgroundTask()
         }
+    }
+
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
     }
 }

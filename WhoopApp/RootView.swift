@@ -78,19 +78,17 @@ struct RootView: View {
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
             history.reload()
-            syncWeb()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(60))
                 guard !Task.isCancelled else { return }
                 history.reload()
-                syncWeb()
             }
         }
+        .onAppear { history.onReload = { syncWeb() } }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else {
                 WhoopStore.shared.flushStorageTelemetry()
                 if phase == .background {
-                    syncWeb(force: true)
                     whoopCollector.prepareForBackground()
                     replicaCoordinator.prepareForBackground()
                 }
@@ -104,7 +102,11 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .whoopDailyHealthUpdated)) {
             notification in
-            guard scenePhase == .active else { return }
+            // In the background, reload quietly so the website still gets new scores.
+            guard scenePhase == .active else {
+                history.reload()
+                return
+            }
             guard let update = notification.object as? WhoopHealthHistoryUpdate else {
                 history.reload()
                 return
@@ -115,7 +117,9 @@ struct RootView: View {
                 }
             }
             history.reload()
-            syncWeb(force: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .whoopHistoryOffloadCompleted)) { _ in
+            history.reload()
         }
     }
 
@@ -179,7 +183,7 @@ struct RootView: View {
         }
     }
 
-    private func syncWeb(now: Date = .now, force: Bool = false) {
+    private func syncWeb(now: Date = .now) {
         let today = DayKey(date: now, timeZone: .current).rawValue
         let projection = DashboardCardProjection(
             snapshot: history.snapshot, published: publishedDay, referenceDate: now
@@ -192,7 +196,7 @@ struct RootView: View {
                     ? now.timeIntervalSince1970 * 1000 : nil,
                 battery: batteryLevel, powerPackBattery: powerPackBatteryLevel,
                 connected: isConnected),
-            now: now, force: force)
+            now: now)
     }
 
 }

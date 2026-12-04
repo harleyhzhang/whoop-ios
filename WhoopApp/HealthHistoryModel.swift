@@ -5,6 +5,8 @@ import Observation
 @MainActor
 final class HealthHistoryModel {
     private(set) var snapshot = DashboardHistorySnapshot.empty
+    /// Runs after each successful reload, including background reloads.
+    @ObservationIgnored var onReload: (() -> Void)?
     private(set) var errorMessage: String?
 
     @ObservationIgnored
@@ -70,6 +72,7 @@ final class HealthHistoryModel {
                 case .success(let snapshot):
                     self.snapshot = snapshot
                     self.errorMessage = nil
+                    self.onReload?()
                 case .failure(let error):
                     // Preserve every last known-good dataset through a
                     // transient read failure instead of blanking its charts.
