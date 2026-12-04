@@ -90,6 +90,7 @@ struct RootView: View {
             guard phase == .active else {
                 WhoopStore.shared.flushStorageTelemetry()
                 if phase == .background {
+                    syncWeb(force: true)
                     whoopCollector.prepareForBackground()
                     replicaCoordinator.prepareForBackground()
                 }
@@ -114,6 +115,7 @@ struct RootView: View {
                 }
             }
             history.reload()
+            syncWeb(force: true)
         }
     }
 
@@ -177,7 +179,7 @@ struct RootView: View {
         }
     }
 
-    private func syncWeb(now: Date = .now) {
+    private func syncWeb(now: Date = .now, force: Bool = false) {
         let today = DayKey(date: now, timeZone: .current).rawValue
         let projection = DashboardCardProjection(
             snapshot: history.snapshot, published: publishedDay, referenceDate: now
@@ -190,7 +192,7 @@ struct RootView: View {
                     ? now.timeIntervalSince1970 * 1000 : nil,
                 battery: batteryLevel, powerPackBattery: powerPackBatteryLevel,
                 connected: isConnected),
-            now: now)
+            now: now, force: force)
     }
 
 }

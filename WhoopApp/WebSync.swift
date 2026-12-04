@@ -36,12 +36,14 @@ final class WebSync {
     private var lastSentAt: Date?
     private var lastBody: Body?
 
-    func push(days: [HealthDay], status: Status, now: Date = .now) {
+    /// `force` skips the interval: used when a new score lands or the app leaves
+    /// the screen, so a short visit never leaves the site with pre-score numbers.
+    func push(days: [HealthDay], status: Status, now: Date = .now, force: Bool = false) {
         guard let config else { return }
         // Skip until history has loaded; an empty snapshot would blank the site.
         guard days.dropLast().contains(where: { $0.sleep != nil || $0.strain != nil || $0.steps != nil })
         else { return }
-        if let lastSentAt, now.timeIntervalSince(lastSentAt) < Self.interval { return }
+        if !force, let lastSentAt, now.timeIntervalSince(lastSentAt) < Self.interval { return }
         let body = Body(
             days: days.suffix(7).map {
                 Day(
