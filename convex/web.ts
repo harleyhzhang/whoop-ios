@@ -60,7 +60,8 @@ export const ingest = internalMutation({
         .query("webDays")
         .withIndex("by_day", (q) => q.eq("day", day.day))
         .unique();
-      if (existing) await ctx.db.replace(existing._id, { ...day, updatedAt: now });
+      // Merge so a day the phone no longer has data for never blanks stored values.
+      if (existing) await ctx.db.patch(existing._id, { ...day, updatedAt: now });
       else await ctx.db.insert("webDays", { ...day, updatedAt: now });
     }
     for (const activity of args.activities) {
