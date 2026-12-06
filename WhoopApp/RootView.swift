@@ -143,8 +143,10 @@ struct RootView: View {
                         powerPackBatteryLevel: powerPackBatteryLevel,
                         isPowerPackConnected: WhoopLaunchOverrides.powerPackBatteryLevel != nil
                             || powerPackMonitor.isConnected,
+                        strapName: whoopCollector.deviceName == "—" ? nil : whoopCollector.deviceName,
                         openHistory: { sheet = .history(nil) },
-                        pairNewStrap: { whoopCollector.pairNewStrap() }
+                        pairNewStrap: { whoopCollector.pairNewStrap() },
+                        checkOtherStrap: { sheet = .otherStrap }
                     )
                     if let live = log.live {
                         Button {

@@ -25,8 +25,10 @@ struct DashboardHeader: View {
     let isConnected: Bool
     let powerPackBatteryLevel: Int?
     var isPowerPackConnected = true
+    var strapName: String?
     var openHistory: () -> Void = {}
     var pairNewStrap: () -> Void = {}
+    var checkOtherStrap: () -> Void = {}
     @State private var confirmingPair = false
 
     var body: some View {
@@ -75,7 +77,11 @@ struct DashboardHeader: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { confirmingPair = true }
-                .confirmationDialog("", isPresented: $confirmingPair) {
+                .confirmationDialog(
+                    strapName ?? "WHOOP", isPresented: $confirmingPair,
+                    titleVisibility: strapName == nil ? .hidden : .visible
+                ) {
+                    Button("Check another WHOOP", action: checkOtherStrap)
                     Button("Pair new WHOOP", action: pairNewStrap)
                 }
                 .accessibilityIdentifier("whoop.strap")

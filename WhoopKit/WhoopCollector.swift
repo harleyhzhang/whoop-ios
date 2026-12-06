@@ -16,6 +16,11 @@ final class WhoopCollector: NSObject {
     /// Latest strap heart rate, for live activities.
     private(set) var heartRate: Int?
     private(set) var alarm = WhoopAlarmStore.load()
+    /// The main strap; other WHOOPs are only ever checked read-only.
+    var mainStrapID: UUID? {
+        peripheral?.identifier
+            ?? UserDefaults.standard.string(forKey: knownPeripheralKey).flatMap(UUID.init(uuidString:))
+    }
     private(set) var lastConnectedAt: Date?
     @ObservationIgnored private var lastHeartRateReceivedAt: Date?
     @ObservationIgnored private var canAttemptHandshake = false

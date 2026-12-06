@@ -7,6 +7,7 @@ enum DashboardSheet: Identifiable, Hashable {
     case sleep
     case live
     case alarm
+    case otherStrap
 
     var id: Self { self }
 
@@ -35,6 +36,7 @@ struct DashboardSheetContent: View {
             NavigationStack { AlarmScreen(collector: collector) }
                 .tint(Theme.Palette.text)
                 .preferredColorScheme(.dark)
+        case .otherStrap: OtherStrapScreen(mainStrap: collector.mainStrapID)
         }
     }
 }
