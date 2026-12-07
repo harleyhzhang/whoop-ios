@@ -53,6 +53,8 @@ jobs:
           CI_PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           CI_PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           CI_PR_NUMBER: ${{ github.event.pull_request.number }}
+          CI_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CI_REPOSITORY: ${{ github.repository }}
           TRUSTED_ACTOR: ${{ github.repository_owner }}
           GH_TOKEN: ${{ github.token }}
@@ -66,6 +68,23 @@ jobs:
               --header "X-GitHub-Api-Version: 2022-11-28" \
               "https://api.github.com/repos/$CI_REPOSITORY/pulls/$CI_PR_NUMBER/files?per_page=100" \
               >"$files_json"
+            # Snapshot dependency manifests at the exact base and head revisions so
+            # the policy compares parsed documents instead of possibly truncated patches.
+            export CI_DEPENDABOT_BASE_DIR="$RUNNER_TEMP/dependabot-base"
+            export CI_DEPENDABOT_HEAD_DIR="$RUNNER_TEMP/dependabot-head"
+            mkdir -p "$CI_DEPENDABOT_BASE_DIR" "$CI_DEPENDABOT_HEAD_DIR"
+            for name in $(jq -r '.[].filename | select(IN("package.json", "package-lock.json", "pyproject.toml", "uv.lock"))' "$files_json"); do
+              for side in BASE HEAD; do
+                sha_var="CI_PR_${side}_SHA"
+                dir_var="CI_DEPENDABOT_${side}_DIR"
+                curl --fail-with-body --silent --show-error \
+                  --header "Authorization: Bearer $GH_TOKEN" \
+                  --header "Accept: application/vnd.github.raw+json" \
+                  --header "X-GitHub-Api-Version: 2022-11-28" \
+                  "https://api.github.com/repos/$CI_REPOSITORY/contents/$name?ref=${!sha_var}" \
+                  >"${!dir_var}/$name"
+              done
+            done
           fi
           Tools/check_self_hosted_ci_trust.sh "$files_json"
 

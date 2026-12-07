@@ -20,7 +20,8 @@ the pull-request trigger away from `pull_request_target`. The trusted workflow
 definition checks the initiating actor, original pull-request author, and head
 repository before it checks out proposed code. Dependabot is additionally
 restricted to pinned `actions/checkout` updates in the two allowlisted workflow
-files. Checkout does not persist GitHub credentials.
+files and to registry version changes in the npm and uv manifests and lockfiles
+(everything else in those files must match the base). Checkout does not persist GitHub credentials.
 
 The workflow-level policy is the mandatory boundary. For defense in depth,
 migrate the runner to a dedicated non-admin macOS account that cannot read the
