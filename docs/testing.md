@@ -75,7 +75,12 @@ trusted, self-hosted Apple-silicon Mac for the maintainer's pull requests and `m
 Pull requests use the workflow definition from the protected default branch,
 then validate the initiating actor, original author, and same-repository head
 before checking out the exact proposed commit. Dependabot may only replace
-pinned `actions/checkout` revisions in allowlisted workflow files. Self-hosted
+pinned `actions/checkout` revisions in allowlisted workflow files, or change
+dependency versions in `package.json`, `package-lock.json`, `pyproject.toml`
+and `uv.lock` that resolve from the npm registry or PyPI
+(`Tools/check_dependabot_manifests.py` compares the parsed base and head files;
+scripts, overrides and tool settings must stay identical). npm and uv updates
+wait a 7-day cooldown after release. Self-hosted
 execution does not use GitHub-hosted macOS minutes.
 
 `.github/workflows/ios-ci.yml` is deliberately `workflow_dispatch` only. It is
