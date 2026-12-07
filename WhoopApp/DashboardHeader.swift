@@ -26,6 +26,7 @@ struct DashboardHeader: View {
     let powerPackBatteryLevel: Int?
     var isPowerPackConnected = true
     var strapName: String?
+    var strapFirmware: String?
     var openHistory: () -> Void = {}
     var pairNewStrap: () -> Void = {}
     var checkOtherStrap: () -> Void = {}
@@ -83,6 +84,8 @@ struct DashboardHeader: View {
                 ) {
                     Button("Check another WHOOP", action: checkOtherStrap)
                     Button("Pair new WHOOP", action: pairNewStrap)
+                } message: {
+                    if let strapFirmware { Text("Firmware \(strapFirmware)") }
                 }
                 .accessibilityIdentifier("whoop.strap")
 

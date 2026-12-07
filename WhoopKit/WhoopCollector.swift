@@ -16,6 +16,8 @@ final class WhoopCollector: NSObject {
     /// Latest strap heart rate, for live activities.
     private(set) var heartRate: Int?
     private(set) var alarm = WhoopAlarmStore.load()
+    /// Firmware Revision String (Device Information 2A26), kept across launches.
+    private(set) var firmwareVersion = UserDefaults.standard.string(forKey: "WhoopCollector.firmwareVersion")
     /// The main strap; other WHOOPs are only ever checked read-only.
     var mainStrapID: UUID? {
         peripheral?.identifier
@@ -91,6 +93,8 @@ final class WhoopCollector: NSObject {
     private let heartRateService = CBUUID(string: "180D")
     private let batteryService = CBUUID(string: "180F")
     private let batteryLevelUUID = CBUUID(string: "2A19")
+    private let deviceInfoService = CBUUID(string: "180A")
+    private let firmwareUUID = CBUUID(string: "2A26")
     private let batteryPowerStateUUID = CBUUID(string: "2A1A")
     private let batteryLevelStatusUUID = CBUUID(string: "2BED")
     private let commandUUID = CBUUID(string: "FD4B0002-CCE1-4033-93CE-002D5875F58A")
@@ -378,6 +382,8 @@ final class WhoopCollector: NSObject {
         }
         UserDefaults.standard.removeObject(forKey: knownPeripheralKey)
         UserDefaults.standard.set(false, forKey: confirmedBondKey)
+        UserDefaults.standard.removeObject(forKey: "WhoopCollector.firmwareVersion")
+        firmwareVersion = nil
         batteryState = WhoopBatteryState()
         heartRate = nil
         record("Pairing a new WHOOP; ignoring \(replacedPeripheralID?.uuidString ?? "none")")
@@ -724,7 +730,7 @@ final class WhoopCollector: NSObject {
         case .connect:
             if let peripheral { central.connect(peripheral) }
         case .discover:
-            peripheral?.discoverServices([whoop5Service, heartRateService, batteryService])
+            peripheral?.discoverServices([whoop5Service, heartRateService, batteryService, deviceInfoService])
         case .wait: break
         }
     }
@@ -808,7 +814,7 @@ extension WhoopCollector: @preconcurrency CBCentralManagerDelegate {
         lastConnectedAt = .now
         WhoopRuntimeDiagnostics.shared.recordEvent("bluetooth connected")
         record("Connected; discovering WHOOP 5 and Heart Rate services")
-        peripheral.discoverServices([whoop5Service, heartRateService, batteryService])
+        peripheral.discoverServices([whoop5Service, heartRateService, batteryService, deviceInfoService])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -874,6 +880,8 @@ extension WhoopCollector: @preconcurrency CBPeripheralDelegate {
                     record("Subscribing to bond-free standard Heart Rate Measurement 2A37 before handshake")
                     peripheral.setNotifyValue(true, for: characteristic)
                 }
+            } else if characteristic.uuid == firmwareUUID {
+                if characteristic.properties.contains(.read) { peripheral.readValue(for: characteristic) }
             } else if characteristic.uuid == batteryLevelUUID {
                 if characteristic.properties.contains(.read) {
                     peripheral.readValue(for: characteristic)
@@ -962,6 +970,13 @@ extension WhoopCollector: @preconcurrency CBPeripheralDelegate {
                 characteristicUUID: characteristicUUID,
                 deliveredAt: deliveredAt
             )
+        } else if uuid == firmwareUUID {
+            let version = String(decoding: data, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+            guard !version.isEmpty else { return }
+            record("Strap firmware \(version)")
+            firmwareVersion = version
+            UserDefaults.standard.set(version, forKey: "WhoopCollector.firmwareVersion")
         } else if uuid == batteryLevelUUID {
             transportPipeline.submitBatteryLevel(data, deliveredAt: deliveredAt)
         } else if uuid == batteryLevelStatusUUID {

@@ -144,6 +144,7 @@ struct RootView: View {
                         isPowerPackConnected: WhoopLaunchOverrides.powerPackBatteryLevel != nil
                             || powerPackMonitor.isConnected,
                         strapName: whoopCollector.deviceName == "—" ? nil : whoopCollector.deviceName,
+                        strapFirmware: whoopCollector.firmwareVersion,
                         openHistory: { sheet = .history(nil) },
                         pairNewStrap: { whoopCollector.pairNewStrap() },
                         checkOtherStrap: { sheet = .otherStrap }

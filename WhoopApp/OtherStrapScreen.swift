@@ -18,6 +18,8 @@ struct OtherStrapScreen: View {
                         row("Heart rate", monitor.heartRate.map { "\($0) bpm" })
                         RowDivider()
                         row("Signal", monitor.signal.map { "\($0) dBm" })
+                        RowDivider()
+                        row("Firmware", monitor.firmwareVersion)
                     }
                     .cardBackground()
 

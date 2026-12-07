@@ -15,6 +15,7 @@ final class WhoopSecondaryMonitor: NSObject {
     private(set) var batteryLevel: Int?
     private(set) var heartRate: Int?
     private(set) var signal: Int?
+    private(set) var firmwareVersion: String?
 
     @ObservationIgnored private var central: CBCentralManager?
     @ObservationIgnored private var peripheral: CBPeripheral?
@@ -27,6 +28,8 @@ final class WhoopSecondaryMonitor: NSObject {
     private let batteryLevelUUID = CBUUID(string: "2A19")
     private let heartRateService = CBUUID(string: "180D")
     private let heartRateUUID = CBUUID(string: "2A37")
+    private let deviceInfoService = CBUUID(string: "180A")
+    private let firmwareUUID = CBUUID(string: "2A26")
 
     /// `excluding` is the main strap, which this never touches.
     func start(excluding mainStrap: UUID?) {
@@ -55,6 +58,7 @@ final class WhoopSecondaryMonitor: NSObject {
         batteryLevel = nil
         heartRate = nil
         signal = nil
+        firmwareVersion = nil
     }
 
     private func search(_ central: CBCentralManager) {
@@ -106,7 +110,7 @@ extension WhoopSecondaryMonitor: @preconcurrency CBCentralManagerDelegate {
         guard peripheral == self.peripheral else { return }
         timeout?.cancel()
         phase = .connected
-        peripheral.discoverServices([batteryService, heartRateService])
+        peripheral.discoverServices([batteryService, heartRateService, deviceInfoService])
         poll = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 peripheral.readRSSI()
@@ -135,7 +139,7 @@ extension WhoopSecondaryMonitor: @preconcurrency CBCentralManagerDelegate {
 extension WhoopSecondaryMonitor: @preconcurrency CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         for service in peripheral.services ?? [] {
-            peripheral.discoverCharacteristics([batteryLevelUUID, heartRateUUID], for: service)
+            peripheral.discoverCharacteristics([batteryLevelUUID, heartRateUUID, firmwareUUID], for: service)
         }
     }
 
@@ -161,6 +165,10 @@ extension WhoopSecondaryMonitor: @preconcurrency CBPeripheralDelegate {
             if let reading = WhoopDecodedRealtime.decodeStandardHeartRate(data) {
                 heartRate = reading.heartRate
             }
+        case firmwareUUID:
+            let version = String(decoding: data, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+            if !version.isEmpty { firmwareVersion = version }
         default: break
         }
     }
