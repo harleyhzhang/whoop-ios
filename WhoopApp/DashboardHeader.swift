@@ -25,13 +25,25 @@ struct DashboardHeader: View {
     let isConnected: Bool
     let powerPackBatteryLevel: Int?
     var powerPackIsCharging = false
+    var isPowerPackConnected = true
+    var strapName: String?
+    var strapFirmware: String?
+    var openHistory: () -> Void = {}
+    var pairNewStrap: () -> Void = {}
+    var checkOtherStrap: () -> Void = {}
+    @State private var confirmingPair = false
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(referenceDate, format: .dateTime.weekday(.wide).month(.abbreviated).day())
-                    .font(Theme.Typography.title)
-                    .foregroundStyle(Theme.Palette.text)
+                Button(action: openHistory) {
+                    Text(referenceDate, format: .dateTime.weekday(.wide).month(.abbreviated).day())
+                        .font(Theme.Typography.title)
+                        .foregroundStyle(Theme.Palette.text)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Browse your history")
+                .accessibilityIdentifier("header.date")
 
                 if let errorMessage {
                     Text(errorMessage)
@@ -63,13 +75,27 @@ struct DashboardHeader: View {
                     .offset(x: -1)
 
                     WhoopBatteryPercentIcon(level: batteryLevel, isCharging: isCharging)
+                        .opacity(isConnected ? 1 : Theme.Layout.staleOpacity)
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { confirmingPair = true }
+                .confirmationDialog(
+                    strapName ?? "WHOOP", isPresented: $confirmingPair,
+                    titleVisibility: strapName == nil ? .hidden : .visible
+                ) {
+                    Button("Check another WHOOP", action: checkOtherStrap)
+                    Button("Pair new WHOOP", action: pairNewStrap)
+                } message: {
+                    if let strapFirmware { Text("Firmware \(strapFirmware)") }
+                }
+                .accessibilityIdentifier("whoop.strap")
 
                 HStack(spacing: 3) {
-                    PowerPackStatusImage(batteryLevel: powerPackBatteryLevel)
+                    PowerPackStatusImage(batteryLevel: isPowerPackConnected ? powerPackBatteryLevel : nil)
                         .offset(x: 2)
 
                     WhoopBatteryPercentIcon(level: powerPackBatteryLevel, isCharging: powerPackIsCharging)
+                        .opacity(isPowerPackConnected ? 1 : Theme.Layout.staleOpacity)
                 }
             }
             .frame(minHeight: 36)

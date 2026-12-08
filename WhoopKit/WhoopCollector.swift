@@ -13,6 +13,16 @@ final class WhoopCollector: NSObject {
     var batteryLevel: Int? { batteryState.level }
     var batteryStatus: BatteryStatus { batteryState.status }
     private(set) var isSleeping = false
+    /// Latest strap heart rate, for live activities.
+    private(set) var heartRate: Int?
+    private(set) var alarm = WhoopAlarmStore.load()
+    /// Firmware Revision String (Device Information 2A26), kept across launches.
+    private(set) var firmwareVersion = UserDefaults.standard.string(forKey: "WhoopCollector.firmwareVersion")
+    /// The main strap; other WHOOPs are only ever checked read-only.
+    var mainStrapID: UUID? {
+        peripheral?.identifier
+            ?? UserDefaults.standard.string(forKey: WhoopCollectorKeys.knownPeripheralKey).flatMap(UUID.init(uuidString:))
+    }
     let provisionalSleep = WhoopProvisionalSleepModel()
     private(set) var lastConnectedAt: Date?
     @ObservationIgnored private var lastHeartRateReceivedAt: Date?
@@ -39,6 +49,8 @@ final class WhoopCollector: NSObject {
     @ObservationIgnored private var helloOutstanding = false
     @ObservationIgnored private var helloAttemptID: UUID?
     @ObservationIgnored private var commandSequence: UInt8 = 1
+    /// The strap being replaced; ignored until the new one bonds.
+    @ObservationIgnored private var replacedPeripheralID: UUID?
     @ObservationIgnored private var lastTelemetryCacheWriteAt: Date?
     @ObservationIgnored private var realtimeKeepaliveTask: Task<Void, Never>?
     @ObservationIgnored private var historicalRefreshTask: Task<Void, Never>?
@@ -85,6 +97,8 @@ final class WhoopCollector: NSObject {
     private let heartRateService = CBUUID(string: "180D")
     private let batteryService = CBUUID(string: "180F")
     private let batteryLevelUUID = CBUUID(string: "2A19")
+    private let deviceInfoService = CBUUID(string: "180A")
+    private let firmwareUUID = CBUUID(string: "2A26")
     private let batteryPowerStateUUID = CBUUID(string: "2A1A")
     private let batteryLevelStatusUUID = CBUUID(string: "2BED")
     private let commandUUID = CBUUID(string: "FD4B0002-CCE1-4033-93CE-002D5875F58A")
@@ -197,6 +211,7 @@ final class WhoopCollector: NSObject {
 
     private func cacheHeartRate(_ bpm: Int, receivedAt: Date = .now) {
         guard bpm > 0 else { return }
+        heartRate = bpm
         lastHeartRateReceivedAt = receivedAt
         guard lastTelemetryCacheWriteAt.map({ receivedAt.timeIntervalSince($0) >= 30 }) ?? true else {
             return
@@ -331,6 +346,7 @@ final class WhoopCollector: NSObject {
         historicalWatchdogTask = nil
         refreshSleepSnapshot(force: true, allowAutomaticFinalization: true)
         scheduleHistoricalSync(after: deviceClock.historyRefreshDelay)
+        NotificationCenter.default.post(name: .whoopHistoryOffloadCompleted, object: nil)
     }
 
     func startScan() {
@@ -360,6 +376,7 @@ final class WhoopCollector: NSObject {
             return
         }
         let connected = central.retrieveConnectedPeripherals(withServices: [whoop5Service])
+            .filter { $0.identifier != replacedPeripheralID }
         if let first = connected.first {
             record("Found an existing system connection: \(first.identifier.uuidString)")
             connect(first, description: "system-connected WHOOP")
@@ -367,6 +384,24 @@ final class WhoopCollector: NSObject {
         }
         record("Scanning for WHOOP 5 advertisements")
         central.scanForPeripherals(withServices: nil, options: nil)
+    }
+
+    /// Forgets the saved strap and scans for a different one. iOS shows its
+    /// pairing prompt when the new strap bonds.
+    func pairNewStrap() {
+        if let saved = UserDefaults.standard.string(forKey: WhoopCollectorKeys.knownPeripheralKey) {
+            replacedPeripheralID = UUID(uuidString: saved)
+        } else {
+            replacedPeripheralID = peripheral?.identifier
+        }
+        UserDefaults.standard.removeObject(forKey: WhoopCollectorKeys.knownPeripheralKey)
+        UserDefaults.standard.set(false, forKey: WhoopCollectorKeys.confirmedBondKey)
+        UserDefaults.standard.removeObject(forKey: "WhoopCollector.firmwareVersion")
+        firmwareVersion = nil
+        batteryState = WhoopBatteryState()
+        heartRate = nil
+        record("Pairing a new WHOOP; ignoring \(replacedPeripheralID?.uuidString ?? "none")")
+        startScan()
     }
 
     private func connect(_ candidate: CBPeripheral, description: String) {
@@ -487,6 +522,7 @@ final class WhoopCollector: NSObject {
         }
         motionCapture.connected(peripheral.identifier)
         armRealtimeHeartRate()
+        syncAlarm()
         scheduleHistoricalSync(after: .seconds(1.5))
     }
 
@@ -497,8 +533,38 @@ final class WhoopCollector: NSObject {
         // Score the night from stored history now; the offload refines it.
         refreshSleepSnapshot(force: true, includeProvisional: true)
         guard isConnected else { return }
+        syncAlarm()
         if let peripheral { motionCapture.resumeCleanup(on: peripheral.identifier) }
         beginHistoricalSync()
+    }
+
+    func updateAlarm(_ alarm: WhoopAlarm) {
+        self.alarm = alarm
+        WhoopAlarmStore.save(alarm)
+        syncAlarm()
+    }
+
+    func testAlarm() {
+        send(.buzz, label: "RUN_HAPTIC_PATTERN_MAVERICK")
+    }
+
+    /// Re-arms tomorrow's alarm (the strap clears it after firing) or clears
+    /// any stale strap alarm while ours is off. Applied again on next connect.
+    private func syncAlarm() {
+        let command = alarm.command(after: .now)
+        send(command, label: command == .disableAlarm ? "DISABLE_ALARM" : "SET_ALARM_TIME")
+    }
+
+    private func send(_ command: WhoopCommand, label: String) {
+        guard let peripheral,
+            peripheral.state == .connected,
+            handshakePhase.isAcknowledged,
+            let commandCharacteristic
+        else { return }
+        commandSequence &+= 1
+        let frame = command.frame(sequence: commandSequence)
+        record("Sending \(label), seq \(commandSequence): \(frame.map { String(format: "%02X", $0) }.joined(separator: " "))")
+        peripheral.writeValue(Data(frame), for: commandCharacteristic, type: .withResponse)
     }
 
     private func scheduleHistoricalSync(after delay: Duration = .seconds(15 * 60)) {
@@ -669,7 +735,9 @@ final class WhoopCollector: NSObject {
     }
 
     private func scheduleAutomaticHandshakeIfTrusted() {
-        guard UserDefaults.standard.bool(forKey: WhoopCollectorKeys.confirmedBondKey) else { return }
+        // No pairing screen ships, so the first bond is also opened automatically;
+        // iOS shows its own pairing prompt the first time.
+        let isFirstBond = !UserDefaults.standard.bool(forKey: WhoopCollectorKeys.confirmedBondKey)
         let expectedSession = connectionSession.token()
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
@@ -680,7 +748,10 @@ final class WhoopCollector: NSObject {
                 !self.helloOutstanding,
                 self.handshakePhase.canAutomaticallyAttempt
             else { return }
-            self.record("Automatically reopening the previously confirmed encrypted bond")
+            self.record(
+                isFirstBond
+                    ? "Opening the first encrypted bond"
+                    : "Automatically reopening the previously confirmed encrypted bond")
             self.attemptHandshake()
         }
     }
@@ -692,7 +763,7 @@ final class WhoopCollector: NSObject {
         case .connect:
             if let peripheral { central.connect(peripheral) }
         case .discover:
-            peripheral?.discoverServices([whoop5Service, heartRateService, batteryService])
+            peripheral?.discoverServices([whoop5Service, heartRateService, batteryService, deviceInfoService])
         case .wait: break
         }
     }
@@ -761,6 +832,7 @@ extension WhoopCollector: @preconcurrency CBCentralManagerDelegate {
                 whoopServiceUUID: whoop5Service.uuidString
             )
         else { return }
+        guard peripheral.identifier != replacedPeripheralID else { return }
         deviceName = advertisedName ?? peripheral.name ?? "WHOOP"
         record(
             "Discovered \(deviceName), RSSI \(RSSI), services \(advertised.map(\.uuidString).joined(separator: ", "))")
@@ -777,7 +849,7 @@ extension WhoopCollector: @preconcurrency CBCentralManagerDelegate {
         lastConnectedAt = .now
         WhoopRuntimeDiagnostics.shared.recordEvent("bluetooth connected")
         record("Connected; discovering WHOOP 5 and Heart Rate services")
-        peripheral.discoverServices([whoop5Service, heartRateService, batteryService])
+        peripheral.discoverServices([whoop5Service, heartRateService, batteryService, deviceInfoService])
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -843,6 +915,8 @@ extension WhoopCollector: @preconcurrency CBPeripheralDelegate {
                     record("Subscribing to bond-free standard Heart Rate Measurement 2A37 before handshake")
                     peripheral.setNotifyValue(true, for: characteristic)
                 }
+            } else if characteristic.uuid == firmwareUUID {
+                if characteristic.properties.contains(.read) { peripheral.readValue(for: characteristic) }
             } else if WhoopBatteryGATT.characteristicUUIDs.contains(characteristic.uuid) {
                 WhoopBatteryGATT.subscribe(characteristic, on: peripheral)
             } else if notifyUUIDs.contains(characteristic.uuid) {
@@ -869,6 +943,7 @@ extension WhoopCollector: @preconcurrency CBPeripheralDelegate {
         } else {
             handshakePhase = .acknowledged
             UserDefaults.standard.set(true, forKey: WhoopCollectorKeys.confirmedBondKey)
+            replacedPeripheralID = nil
             record("CLIENT_HELLO acknowledged; encrypted bond established")
             subscribeAfterHandshake()
         }
@@ -911,6 +986,13 @@ extension WhoopCollector: @preconcurrency CBPeripheralDelegate {
                 characteristicUUID: characteristicUUID,
                 deliveredAt: deliveredAt
             )
+        } else if uuid == firmwareUUID {
+            let version = String(decoding: data, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+            guard !version.isEmpty else { return }
+            record("Strap firmware \(version)")
+            firmwareVersion = version
+            UserDefaults.standard.set(version, forKey: "WhoopCollector.firmwareVersion")
         } else if uuid == batteryLevelUUID {
             transportPipeline.submitBatteryLevel(data, deliveredAt: deliveredAt)
         } else if uuid == batteryLevelStatusUUID {

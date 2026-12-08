@@ -63,8 +63,8 @@ enum HealthMetric: String, CaseIterable, Identifiable {
         case .rhr: .red
         case .sleep: Theme.Palette.sleep
         case .recovery: Theme.Palette.muted
-        case .strain: .blue
-        case .respiratory: .teal
+        case .strain: Theme.Palette.strain
+        case .respiratory: Theme.Palette.respiratory
         }
     }
     func color(for value: Double?) -> Color {

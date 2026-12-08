@@ -31,6 +31,8 @@ final class WhoopPowerPackMonitor: NSObject {
     private var batteryState = WhoopBatteryState()
     var batteryLevel: Int? { batteryState.level }
     var isCharging: Bool { batteryState.status.isCharging }
+    /// True once a battery reading arrives over a live link; cleared on disconnect.
+    private(set) var isConnected = false
 
     @ObservationIgnored private lazy var central = CBCentralManager(
         delegate: self,
@@ -85,6 +87,7 @@ final class WhoopPowerPackMonitor: NSObject {
             case .disconnecting, .disconnected:
                 self.peripheral = nil
                 batteryCharacteristic = nil
+                isConnected = false
             @unknown default:
                 self.peripheral = nil
                 batteryCharacteristic = nil
@@ -132,6 +135,7 @@ final class WhoopPowerPackMonitor: NSObject {
             return
         }
         batteryState.observe(BatteryObservation(level: level, status: .unavailable))
+        isConnected = true
         let defaults = UserDefaults.standard
         defaults.set(level, forKey: cachedBatteryLevelKey)
         defaults.set(Date(), forKey: cachedBatteryLevelDateKey)
@@ -174,6 +178,7 @@ extension WhoopPowerPackMonitor: @preconcurrency CBCentralManagerDelegate {
             resetChargingState()
             reconnectTask?.cancel()
             reconnectTask = nil
+            isConnected = false
         }
     }
 
@@ -234,6 +239,7 @@ extension WhoopPowerPackMonitor: @preconcurrency CBCentralManagerDelegate {
         resetChargingState()
         self.peripheral = nil
         batteryCharacteristic = nil
+        isConnected = false
         scheduleRediscovery()
     }
 
@@ -247,6 +253,7 @@ extension WhoopPowerPackMonitor: @preconcurrency CBCentralManagerDelegate {
         resetChargingState()
         self.peripheral = nil
         batteryCharacteristic = nil
+        isConnected = false
         scheduleRediscovery()
     }
 }
