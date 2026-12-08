@@ -43,6 +43,7 @@ PRESERVED_TABLES = (
     "whoop_raw_packet",
     "whoop_historical_sample",
     "whoop_packet_replay",
+    "whoop_frame_source",
     "whoop_ppg_packet",
     "whoop_offload_session",
     "whoop_api_source_record",
@@ -55,6 +56,7 @@ PRESERVED_TABLES = (
 )
 IMMUTABLE_EVIDENCE_TABLES = (
     "whoop_raw_packet",
+    "whoop_frame_source",
     "whoop_time_zone_observation",
 )
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -128,6 +130,9 @@ class DeploymentHealthReport:
     foreign_key_violations: int
     table_counts: dict[str, int]
     official_archive_sha256: str
+    migration_rollbacks: tuple[dict[str, object], ...] = ()
+    strain_backfill_json: str | None = None
+    strain_estimates_json: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -267,6 +272,45 @@ def assert_preserved(preinstall: BackupResult, postinstall: BackupResult) -> Non
                 f"Postinstall {table} count decreased from {before_count} to {after_count}."
             )
 
+    assert_motion_calibration_preserved(preinstall, postinstall)
+
+
+def assert_motion_calibration_preserved(
+    preinstall: BackupResult, postinstall: BackupResult
+) -> None:
+    name = "motion-calibration.json"
+    if name not in preinstall.hashes:
+        return
+    if name not in postinstall.hashes:
+        raise IntegrityError("Postinstall lost the motion calibration archive.")
+    before = object_dict(load_json(Path(preinstall.path) / name, name), name)
+    after = object_dict(load_json(Path(postinstall.path) / name, name), name)
+    previous = before.get("sessions")
+    current = after.get("sessions")
+    if not isinstance(previous, list) or not isinstance(current, list):
+        raise IntegrityError("Motion calibration session lists are invalid.")
+    stable_keys = (
+        "id",
+        "peripheralID",
+        "label",
+        "notes",
+        "sourceCommit",
+        "startedAt",
+        "deadline",
+        "buffers",
+    )
+    for item in previous:
+        session = object_dict(item, "motion calibration session")
+        matches = [
+            value
+            for value in current
+            if isinstance(value, dict) and value.get("id") == session.get("id")
+        ]
+        if len(matches) != 1 or any(matches[0].get(key) != session.get(key) for key in stable_keys):
+            raise IntegrityError(
+                "Postinstall changed or lost recorded motion calibration evidence."
+            )
+
 
 def validate_deployment_health_report(
     path: Path,
@@ -313,6 +357,21 @@ def validate_deployment_health_report(
         key: required_int(counts_value, key, "deployment health table counts")
         for key in counts_value
     }
+    rollbacks = payload.get("migrationRollbacks", [])
+    if not isinstance(rollbacks, list):
+        raise IntegrityError("Migration rollback evidence must be a list.")
+    strain_summary = payload.get("strainBackfillJSON")
+    if strain_summary is not None and not isinstance(strain_summary, str):
+        raise IntegrityError("Strain summary must be encoded JSON text.")
+    strain_values = payload.get("strainEstimatesJSON")
+    if strain_values is not None and (
+        not isinstance(strain_values, dict)
+        or any(
+            not isinstance(key, str) or not isinstance(value, str)
+            for key, value in strain_values.items()
+        )
+    ):
+        raise IntegrityError("Strain estimates must be encoded JSON text by key.")
     return DeploymentHealthReport(
         source_commit=source_commit,
         generated_at=generated_at,
@@ -321,6 +380,9 @@ def validate_deployment_health_report(
         foreign_key_violations=foreign_keys,
         table_counts=counts,
         official_archive_sha256=archive_hash,
+        migration_rollbacks=tuple(object_dict(item, "rollback report") for item in rollbacks),
+        strain_backfill_json=strain_summary,
+        strain_estimates_json=cast(dict[str, str] | None, strain_values),
     )
 
 
@@ -401,7 +463,7 @@ def assert_database_rows_preserved(preinstall: BackupResult, postinstall: Backup
         raise ShippingError(f"Cannot compare pre/postinstall databases: {error}") from error
 
 
-def validate_hash_manifest(root: Path) -> dict[str, str]:
+def validate_hash_manifest(root: Path, *, verify_contents: bool = True) -> dict[str, str]:
     manifest_path = root / "SHA256SUMS.json"
     hashes = object_dict(load_json(manifest_path, "backup hash manifest"), "backup hash manifest")
     if not hashes:
@@ -416,7 +478,7 @@ def validate_hash_manifest(root: Path) -> dict[str, str]:
             candidate.relative_to(resolved_root)
         except ValueError as error:
             raise ShippingError("Backup hash manifest contains a path outside its root.") from error
-        if not candidate.is_file() or sha256(candidate) != raw_digest:
+        if not candidate.is_file() or (verify_contents and sha256(candidate) != raw_digest):
             raise ShippingError(f"Backup hash mismatch: {candidate}")
         verified[relative_name] = raw_digest
     return verified
@@ -442,7 +504,9 @@ def validate_backup_result(backup: BackupResult) -> None:
         raise IntegrityError("Backup contents no longer match the recorded validation result.")
 
 
-def validate_recent_backup(state: dict[str, object], maximum_age_days: int = 14) -> Path:
+def validate_recent_backup(
+    state: dict[str, object], maximum_age_days: int | None = 14, *, verify_contents: bool = True
+) -> Path:
     value = state.get("lastVerifiedBackup")
     description = "install state.lastVerifiedBackup"
     path_key = "path"
@@ -460,7 +524,9 @@ def validate_recent_backup(state: dict[str, object], maximum_age_days: int = 14)
         raise ShippingError("The recorded backup has an invalid verification time.") from error
     if verified.tzinfo is None:
         verified = verified.replace(tzinfo=UTC)
-    if datetime.now(UTC) - verified.astimezone(UTC) > timedelta(days=maximum_age_days):
+    if maximum_age_days is not None and datetime.now(UTC) - verified.astimezone(UTC) > timedelta(
+        days=maximum_age_days
+    ):
         raise ShippingError(
             f"The last verified backup is older than {maximum_age_days} days; "
             "use protected or migration verification."
@@ -475,7 +541,7 @@ def validate_recent_backup(state: dict[str, object], maximum_age_days: int = 14)
         key: required_string(recorded_hashes_value, key, "install state backup hash")
         for key in recorded_hashes_value
     }
-    verified_hashes = validate_hash_manifest(postinstall)
+    verified_hashes = validate_hash_manifest(postinstall, verify_contents=verify_contents)
     if recorded_hashes != verified_hashes:
         raise ShippingError("The recorded backup hashes do not match trusted install state.")
     if not any(name.endswith("sleep-standalone.sqlite3") for name in recorded_hashes):
@@ -493,6 +559,10 @@ def validate_recent_backup(state: dict[str, object], maximum_age_days: int = 14)
             f"Expected one standalone database in the recorded backup; found "
             f"{len(standalone_candidates)}."
         )
+    if not verify_contents:
+        # Retain the checkpoint's original verification date. Routine installs
+        # check its identity/existence; they do not rescan all historical bytes.
+        return postinstall
     schema, quick_check, foreign_keys, _ = sqlite_checks(standalone_candidates[0])
     recorded_schema = backup.get("schemaVersion")
     if quick_check != "ok" or foreign_keys != 0 or schema != recorded_schema:
@@ -1033,6 +1103,20 @@ def validate_backup(
         retained_telemetry = raw_root.parent / "storage-telemetry-v1.json"
         os.replace(telemetry_sidecars[0], retained_telemetry)
         retained_paths.append(retained_telemetry)
+    calibration_sidecars = list(raw_root.rglob("motion-calibration.json"))
+    if len(calibration_sidecars) > 1:
+        raise ShippingError("Multiple motion calibration archives found in backup.")
+    if calibration_sidecars:
+        calibration = object_dict(
+            load_json(calibration_sidecars[0], "motion calibration"), "motion calibration"
+        )
+        if calibration.get("schemaVersion") != 1 or not isinstance(
+            calibration.get("sessions"), list
+        ):
+            raise ShippingError("The backed-up motion calibration archive is invalid.")
+        retained_calibration = raw_root.parent / "motion-calibration.json"
+        os.replace(calibration_sidecars[0], retained_calibration)
+        retained_paths.append(retained_calibration)
     hashes = {path.name: sha256(path) for path in retained_paths}
     checksum_path = raw_root.parent / "SHA256SUMS.json"
     atomic_write_json(checksum_path, hashes)

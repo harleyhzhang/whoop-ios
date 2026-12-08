@@ -9,12 +9,15 @@ extension WhoopStore {
     /// version. Without this, an app update would fix future nights but leave
     /// the handful of locally scored pre-update nights on the old duration-only
     /// formula forever merely because they fell outside the 48-hour live window.
-    func backfillLocalSleepScoresIfNeeded() {
+    /// Returns whether any night was rewritten, so Recovery can follow.
+    @discardableResult
+    func backfillLocalSleepScoresIfNeeded() -> Bool {
         guard let database,
-            metadataValue(database: database, key: "local-sleep-score-backfill") != Self.localSource
-        else { return }
+            let marker = try? metadataValue(database: database, key: "local-sleep-score-backfill"),
+            marker != .value(Self.localSource)
+        else { return false }
         let sql = """
-            SELECT sample_at, heart_rate, sleep_state
+            SELECT \(Self.historicalRowColumns)
             FROM whoop_historical_sample
             WHERE peripheral_id = (
                 SELECT peripheral_id FROM whoop_historical_sample
@@ -22,153 +25,73 @@ extension WhoopStore {
             )
             ORDER BY sample_at ASC
             """
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK,
-            let statement
-        else { return }
-        var rows: [HistoricalRow] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            rows.append(
-                HistoricalRow(
-                    timestamp: sqlite3_column_double(statement, 0),
-                    heartRate: Int(sqlite3_column_int(statement, 1)),
-                    sleepState: SleepState(rawValue: Int(sqlite3_column_int(statement, 2)))
-                ))
-        }
-        sqlite3_finalize(statement)
-        guard let latest = rows.last, execute("BEGIN IMMEDIATE") else { return }
+        guard let rows = try? SQLiteRead.rows(database, sql: sql, map: Self.historicalRow) else { return false }
+        guard let latest = rows.last, execute("BEGIN IMMEDIATE") else { return false }
         let ranges = WhoopBackfillPlanner.indexedSleepRanges(
             in: rows,
             timestamp: { $0.timestamp },
             isAsleep: { $0.sleepState == .asleep }
         )
-        for range in ranges {
-            let session = Array(rows[range.sessionRange])
-            let group = range.asleepIndices.map { rows[$0] }
-            guard let first = group.first, let last = group.last else { continue }
-            let cadence = Self.cadenceSeconds(of: session)
-            let candidate = SleepCandidate(
-                sessionRows: session,
-                asleepRows: group,
-                firstSleep: first,
-                lastSleep: last,
-                latest: latest,
-                latestSampleIsCurrent: false,
-                cadenceSeconds: cadence,
-                sleepSeconds: Self.elapsedSeconds(across: group, cadence: cadence),
-                sessionCoverage: Self.observedFraction(of: session, cadence: cadence),
-                wakeSeconds: 0
-            )
-            guard candidate.meetsEvidenceGates,
-                Self.shouldDerive(candidate: candidate, database: database)
-            else { continue }
-            guard
-                updateLocalSleepScore(
-                    derivedRecord(for: candidate, now: .now), database: database
+        do {
+            var rewrote = false
+            for range in ranges {
+                let session = Array(rows[range.sessionRange])
+                let group = range.asleepIndices.map { rows[$0] }
+                guard let first = group.first, let last = group.last else { continue }
+                let cadence = Self.cadenceSeconds(of: session)
+                let candidate = SleepCandidate(
+                    sessionRows: session,
+                    asleepRows: group,
+                    firstSleep: first,
+                    lastSleep: last,
+                    latest: latest,
+                    latestSampleIsCurrent: false,
+                    cadenceSeconds: cadence,
+                    sleepSeconds: Self.elapsedSeconds(across: group, cadence: cadence),
+                    bridgedSleepSeconds: WhoopQuietUpPolicy.bridgedSleepSeconds(
+                        session: session, cadence: cadence),
+                    sessionCoverage: Self.observedFraction(of: session, cadence: cadence),
+                    wakeSeconds: 0
                 )
+                guard candidate.meetsEvidenceGates,
+                    try Self.shouldDerive(candidate: candidate, database: database)
+                else { continue }
+                guard
+                    updateLocalSleepScore(
+                        try derivedRecord(for: candidate, now: .now), database: database
+                    )
+                else {
+                    execute("ROLLBACK")
+                    return false
+                }
+                rewrote = true
+            }
+            guard
+                setMetadataValue(
+                    database: database, key: "local-sleep-score-backfill", value: Self.localSource
+                ), execute("COMMIT")
             else {
                 execute("ROLLBACK")
-                return
+                return false
             }
-        }
-        guard
-            setMetadataValue(
-                database: database, key: "local-sleep-score-backfill", value: Self.localSource
-            ), execute("COMMIT")
-        else {
+            return rewrote
+        } catch {
             execute("ROLLBACK")
-            return
+            return false
         }
     }
 
     func rebuildRecoveryMetricsIfNeeded(force: Bool = false) {
         guard let database, let model = Self.bundledRecoveryScoreModel else { return }
-        if !force,
-            metadataValue(database: database, key: "local-recovery-score-backfill") == model.version
-        {
+        guard let recoveryMarker = try? metadataValue(database: database, key: "local-recovery-score-backfill") else {
             return
         }
-        let healthSQL = """
-            SELECT date_key, sleep_score, sleep_duration_minutes,
-                   hrv_rmssd_milliseconds, resting_heart_rate_bpm,
-                   sleep_id, cycle_id, source, source_archive, source_updated_at,
-                   sleep_start_at, sleep_end_at, sleep_start_minute, sleep_end_minute,
-                   sleep_need_minutes, sleep_consistency_percentage,
-                   sleep_efficiency_percentage, sleep_sufficiency_percentage
-            FROM daily_health_metric
-            WHERE sleep_score IS NOT NULL AND sleep_duration_minutes IS NOT NULL
-              AND hrv_rmssd_milliseconds IS NOT NULL
-              AND resting_heart_rate_bpm IS NOT NULL
-              AND sleep_start_minute IS NOT NULL AND sleep_end_minute IS NOT NULL
-              AND sleep_efficiency_percentage IS NOT NULL
-            ORDER BY date_key ASC
-            """
-        var healthStatementPointer: OpaquePointer?
-        guard sqlite3_prepare_v2(database, healthSQL, -1, &healthStatementPointer, nil) == SQLITE_OK,
-            let healthStatement = healthStatementPointer
-        else { return }
-        var records: [DailyHealthRecord] = []
-        var result = sqlite3_step(healthStatement)
-        while result == SQLITE_ROW {
-            guard let dateKey = textColumn(healthStatement, 0),
-                let source = textColumn(healthStatement, 7),
-                let sourceUpdatedAt = textColumn(healthStatement, 9)
-            else {
-                result = sqlite3_step(healthStatement)
-                continue
-            }
-            records.append(
-                DailyHealthRecord(
-                    dateKey: dateKey,
-                    sleepScore: doubleColumn(healthStatement, 1),
-                    sleepDurationMinutes: doubleColumn(healthStatement, 2),
-                    hrvRMSSDMilliseconds: doubleColumn(healthStatement, 3),
-                    restingHeartRateBPM: doubleColumn(healthStatement, 4),
-                    sleepID: textColumn(healthStatement, 5),
-                    cycleID: int64Column(healthStatement, 6),
-                    source: source,
-                    sourceArchive: textColumn(healthStatement, 8),
-                    sourceUpdatedAt: sourceUpdatedAt,
-                    sleepStartAt: textColumn(healthStatement, 10),
-                    sleepEndAt: textColumn(healthStatement, 11),
-                    sleepStartMinute: doubleColumn(healthStatement, 12),
-                    sleepEndMinute: doubleColumn(healthStatement, 13),
-                    sleepNeedMinutes: doubleColumn(healthStatement, 14),
-                    sleepConsistencyPercentage: doubleColumn(healthStatement, 15),
-                    sleepEfficiencyPercentage: doubleColumn(healthStatement, 16),
-                    sleepSufficiencyPercentage: doubleColumn(healthStatement, 17)
-                ))
-            result = sqlite3_step(healthStatement)
+        if !force, recoveryMarker == .value(model.version) {
+            return
         }
-        sqlite3_finalize(healthStatement)
-        guard result == SQLITE_DONE else { return }
-
-        let stepsSQL = """
-            SELECT date_key, step_count FROM (
-                SELECT date_key, official_steps AS step_count
-                FROM whoop_official_daily_metric WHERE official_steps IS NOT NULL
-                UNION ALL
-                SELECT l.date_key, l.step_count FROM whoop_daily_step_metric l
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM whoop_official_daily_metric o
-                    WHERE o.date_key = l.date_key AND o.official_steps IS NOT NULL
-                )
-            )
-            """
-        var stepsStatementPointer: OpaquePointer?
-        guard sqlite3_prepare_v2(database, stepsSQL, -1, &stepsStatementPointer, nil) == SQLITE_OK,
-            let stepsStatement = stepsStatementPointer
+        guard let (records, stepsByDate) = recoveryInputs(database: database),
+            execute("BEGIN IMMEDIATE")
         else { return }
-        var stepsByDate: [String: Double] = [:]
-        result = sqlite3_step(stepsStatement)
-        while result == SQLITE_ROW {
-            if let dateKey = textColumn(stepsStatement, 0) {
-                stepsByDate[dateKey] = Double(sqlite3_column_int64(stepsStatement, 1))
-            }
-            result = sqlite3_step(stepsStatement)
-        }
-        sqlite3_finalize(stepsStatement)
-        guard result == SQLITE_DONE, execute("BEGIN IMMEDIATE") else { return }
 
         let upsertSQL = """
             INSERT INTO whoop_daily_recovery_metric
@@ -244,8 +167,99 @@ extension WhoopStore {
         }
     }
 
-    func analyze(now: Date) -> SleepAnalysis {
-        let rows = recentHistoricalRows(now: now)
+    /// Every eligible night in date order plus steps by day, shared by the stored
+    /// backfill and the in-progress night so both score Recovery identically.
+    func recoveryInputs(
+        database: OpaquePointer
+    ) -> (records: [DailyHealthRecord], stepsByDate: [String: Double])? {
+        let healthSQL = """
+            SELECT date_key, sleep_score, sleep_duration_minutes,
+                   hrv_rmssd_milliseconds, resting_heart_rate_bpm,
+                   sleep_id, cycle_id, source, source_archive, source_updated_at,
+                   sleep_start_at, sleep_end_at, sleep_start_minute, sleep_end_minute,
+                   sleep_need_minutes, sleep_consistency_percentage,
+                   sleep_efficiency_percentage, sleep_sufficiency_percentage
+            FROM daily_health_metric
+            WHERE sleep_score IS NOT NULL AND sleep_duration_minutes IS NOT NULL
+              AND hrv_rmssd_milliseconds IS NOT NULL
+              AND resting_heart_rate_bpm IS NOT NULL
+              AND sleep_start_minute IS NOT NULL AND sleep_end_minute IS NOT NULL
+              AND sleep_efficiency_percentage IS NOT NULL
+            ORDER BY date_key ASC
+            """
+        var healthStatementPointer: OpaquePointer?
+        guard sqlite3_prepare_v2(database, healthSQL, -1, &healthStatementPointer, nil) == SQLITE_OK,
+            let healthStatement = healthStatementPointer
+        else { return nil }
+        var records: [DailyHealthRecord] = []
+        var result = sqlite3_step(healthStatement)
+        while result == SQLITE_ROW {
+            guard let dateKey = textColumn(healthStatement, 0),
+                let source = textColumn(healthStatement, 7),
+                let sourceUpdatedAt = textColumn(healthStatement, 9)
+            else {
+                result = sqlite3_step(healthStatement)
+                continue
+            }
+            records.append(
+                DailyHealthRecord(
+                    dateKey: dateKey,
+                    sleepScore: doubleColumn(healthStatement, 1),
+                    sleepDurationMinutes: doubleColumn(healthStatement, 2),
+                    hrvRMSSDMilliseconds: doubleColumn(healthStatement, 3),
+                    restingHeartRateBPM: doubleColumn(healthStatement, 4),
+                    sleepID: textColumn(healthStatement, 5),
+                    cycleID: int64Column(healthStatement, 6),
+                    source: source,
+                    sourceArchive: textColumn(healthStatement, 8),
+                    sourceUpdatedAt: sourceUpdatedAt,
+                    sleepStartAt: textColumn(healthStatement, 10),
+                    sleepEndAt: textColumn(healthStatement, 11),
+                    sleepStartMinute: doubleColumn(healthStatement, 12),
+                    sleepEndMinute: doubleColumn(healthStatement, 13),
+                    sleepNeedMinutes: doubleColumn(healthStatement, 14),
+                    sleepConsistencyPercentage: doubleColumn(healthStatement, 15),
+                    sleepEfficiencyPercentage: doubleColumn(healthStatement, 16),
+                    sleepSufficiencyPercentage: doubleColumn(healthStatement, 17)
+                ))
+            result = sqlite3_step(healthStatement)
+        }
+        sqlite3_finalize(healthStatement)
+        guard result == SQLITE_DONE else { return nil }
+
+        let stepsSQL = """
+            SELECT date_key, step_count FROM (
+                SELECT date_key, official_steps AS step_count
+                FROM whoop_official_daily_metric WHERE official_steps IS NOT NULL
+                UNION ALL
+                SELECT l.date_key, l.step_count FROM whoop_daily_step_metric l
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM whoop_official_daily_metric o
+                    WHERE o.date_key = l.date_key AND o.official_steps IS NOT NULL
+                )
+            )
+            """
+        var stepsStatementPointer: OpaquePointer?
+        guard sqlite3_prepare_v2(database, stepsSQL, -1, &stepsStatementPointer, nil) == SQLITE_OK,
+            let stepsStatement = stepsStatementPointer
+        else { return nil }
+        var stepsByDate: [String: Double] = [:]
+        result = sqlite3_step(stepsStatement)
+        while result == SQLITE_ROW {
+            if let dateKey = textColumn(stepsStatement, 0) {
+                stepsByDate[dateKey] = Double(sqlite3_column_int64(stepsStatement, 1))
+            }
+            result = sqlite3_step(stepsStatement)
+        }
+        sqlite3_finalize(stepsStatement)
+        guard result == SQLITE_DONE else { return nil }
+        return (records, stepsByDate)
+    }
+
+    /// `historyThrough` exists for replaying a retained database at a past
+    /// instant; live analysis reads everything the strap has delivered.
+    func analyze(now: Date, historyThrough: Date? = nil) throws -> SleepAnalysis {
+        let rows = try recentHistoricalRows(now: now, through: historyThrough)
         guard let latest = rows.last else { return .noData }
         let latestDate = Date(timeIntervalSince1970: latest.timestamp)
         let sampleIsCurrent = abs(now.timeIntervalSince(latestDate)) <= 30 * 60
@@ -277,10 +291,12 @@ extension WhoopStore {
                     latestSampleIsCurrent: sampleIsCurrent,
                     cadenceSeconds: cadence,
                     // State 3 ("up") may bridge two state-2 runs into one night,
-                    // but it is not sleep. Group with the asleep rows and measure
-                    // with the asleep rows; conflating those two operations added
-                    // an hour-long up interval to a real night's duration.
+                    // but is not sleep by itself. Group with the asleep rows and
+                    // measure with them; only an `up` stretch that still looks
+                    // like sleep is added back, by `WhoopQuietUpPolicy`.
                     sleepSeconds: Self.elapsedSeconds(across: session, cadence: cadence),
+                    bridgedSleepSeconds: WhoopQuietUpPolicy.bridgedSleepSeconds(
+                        session: sessionRows, cadence: cadence),
                     sessionCoverage: Self.observedFraction(of: sessionRows, cadence: cadence),
                     wakeSeconds: Self.elapsedSeconds(across: wakeRows, cadence: cadence)
                 ))
@@ -295,21 +311,43 @@ extension WhoopStore {
     /// or within two hours after a completed main sleep on the same morning.
     func analyzeLatestSleep(
         now: Date = .now,
-        allowAutomaticFinalization: Bool = false
+        allowAutomaticFinalization: Bool = false,
+        includeProvisional: Bool = false,
+        historyThrough: Date? = nil
     ) -> WhoopSleepSnapshot {
-        switch analyze(now: now) {
+        do {
+            return try analyzeLatestSleepThrowing(
+                now: now, allowAutomaticFinalization: allowAutomaticFinalization,
+                includeProvisional: includeProvisional, historyThrough: historyThrough)
+        } catch {
+            Self.logger.error(
+                "Sleep read failed; retaining published metrics: \(error.localizedDescription, privacy: .public)")
+            return WhoopSleepSnapshot(
+                isSleeping: false, sampleAt: nil, finalizedRecord: nil, evaluatedProvisional: false)
+        }
+    }
+
+    private func analyzeLatestSleepThrowing(
+        now: Date, allowAutomaticFinalization: Bool,
+        includeProvisional: Bool, historyThrough: Date?
+    ) throws -> WhoopSleepSnapshot {
+        switch try analyze(now: now, historyThrough: historyThrough) {
         case .noData:
             return WhoopSleepSnapshot(
                 isSleeping: false,
                 sampleAt: nil,
-                finalizedRecord: nil
+                finalizedRecord: nil,
+                evaluatedProvisional: includeProvisional
             )
 
-        case .sleeping(let sampleAt, _):
+        case .sleeping(let sampleAt, let candidate):
             return WhoopSleepSnapshot(
                 isSleeping: true,
                 sampleAt: sampleAt,
-                finalizedRecord: nil
+                finalizedRecord: nil,
+                provisional: includeProvisional
+                    ? try provisionalDay(for: candidate, isSleeping: true, now: now) : nil,
+                evaluatedProvisional: includeProvisional
             )
 
         case .awake(let sampleAt, let candidates):
@@ -334,8 +372,8 @@ extension WhoopStore {
                 && candidate.meetsEvidenceGates
                 && candidate.meetsAutomaticWakeGate
             {
-                guard Self.shouldDerive(candidate: candidate, database: database) else { continue }
-                let record = derivedRecord(for: candidate, now: now)
+                guard try Self.shouldDerive(candidate: candidate, database: database) else { continue }
+                let record = try derivedRecord(for: candidate, now: now)
                 guard record.hasCompletePrimarySleepMetrics else { continue }
                 publishable.append(record)
             }
@@ -358,7 +396,10 @@ extension WhoopStore {
             return WhoopSleepSnapshot(
                 isSleeping: false,
                 sampleAt: sampleAt,
-                finalizedRecord: newest
+                finalizedRecord: newest,
+                provisional: includeProvisional
+                    ? try provisionalDay(for: candidates.last, isSleeping: false, now: now) : nil,
+                evaluatedProvisional: includeProvisional
             )
         }
     }

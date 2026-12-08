@@ -37,6 +37,19 @@ final class WhoopUITests: XCTestCase {
         )
     }
 
+    func testStrainLongPressHasNoRetiredCalibrationControls() {
+        let app = configuredApplication()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Sleep"].firstMatch.waitForExistence(timeout: 5))
+        app.swipeUp()
+        let strain = app.descendants(matching: .any)["card.strain"].firstMatch
+        strain.press(forDuration: 1)
+        XCTAssertFalse(app.buttons["Record movement calibration"].exists)
+        XCTAssertFalse(app.navigationBars["Movement calibration"].exists)
+        XCTAssertFalse(app.buttons["Start recording"].exists)
+        XCTAssertTrue(strain.exists)
+    }
+
     func testDisconnectedDashboardStillDisplaysBatteryReadings() {
         let app = configuredApplication()
         app.launchEnvironment["WHOOP_MOCK_CONNECTED"] = "0"
@@ -72,6 +85,28 @@ final class WhoopUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Recovery, —"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["Strain, —"].exists)
         XCTAssertFalse(app.buttons["Process"].exists)
+    }
+
+    func testRunningNightShowsMeasuredValuesBeforeItsScores() {
+        let app = configuredApplication()
+        app.launchEnvironment["WHOOP_MOCK_SLEEPING"] = "1"
+        app.launchEnvironment["WHOOP_MOCK_PROVISIONAL"] = "95,40,30"
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["Sleep"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["Sleep, —"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["Recovery, —"].exists)
+    }
+
+    func testRunningNightRollsItsScoresPastTheEvidenceMinimum() {
+        let app = configuredApplication()
+        app.launchEnvironment["WHOOP_MOCK_SLEEPING"] = "1"
+        app.launchEnvironment["WHOOP_MOCK_PROVISIONAL"] = "312,72,61"
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["Sleep"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["Sleep, 72%"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["Recovery, 61%"].exists)
     }
 
     func testDashboardUsesCardsWithoutRangeControlsOrEstimateLabels() {

@@ -7,6 +7,9 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -350,10 +353,12 @@ def test_backup_validation_hashes_sqlite_and_detects_data_loss(tmp_path: Path) -
         {"formatVersion": 1, "snapshots": [], "pendingIngestion": {}},
     )
 
+    write_json(raw / "motion-calibration.json", {"schemaVersion": 1, "sessions": []})
     preinstall = core.validate_backup(raw, expected_schema=10, exact_schema=True)
     assert preinstall.quick_check == "ok"
     assert preinstall.foreign_key_violations == 0
     assert preinstall.table_counts == counts
+    assert "motion-calibration.json" in preinstall.hashes
     assert "storage-telemetry-v1.json" in preinstall.hashes
     assert not raw.exists()
     assert not any("migration-backups" in name for name in preinstall.hashes)
@@ -543,7 +548,7 @@ def test_exact_commit_must_be_clean_checked_out_and_merged(
 
 def test_real_schema_constant_and_commit_bound_build_number() -> None:
     repo_root = Path(__file__).resolve().parents[1]
-    assert environment.project_schema_version(repo_root) == 11
+    assert environment.project_schema_version(repo_root) == 12
     assert environment.shipping_build_number("a" * 40) == str(int("a" * 12, 16))
 
 
@@ -699,8 +704,21 @@ class BackupCopyRunner(RecordingRunner):
         return super().devicectl_json(arguments, scratch, check=check, timeout=timeout)
 
 
+@pytest.fixture
+def snapshot_debugger(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    stopped: list[int] = []
+
+    @contextmanager
+    def paused(device: core.Device, scratch: Path, pid: int) -> Iterator[None]:
+        stopped.append(pid)
+        yield
+
+    monkeypatch.setattr(device_shipping, "debugger_paused_application", paused)
+    return stopped
+
+
 def test_device_backup_copies_only_allowlisted_files_and_compacts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, snapshot_debugger: list[int]
 ) -> None:
     runner = BackupCopyRunner()
     selected = core.Device("CORE-1", "UDID-1", "IP", "iPhone", "27.0", "24A1", "")
@@ -741,7 +759,7 @@ def test_device_backup_copies_only_allowlisted_files_and_compacts(
 
 
 def test_suspension_quiesces_then_always_resumes_after_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, snapshot_debugger: list[int]
 ) -> None:
     runner = RecordingRunner()
     device = core.Device("CORE-1", "UDID-1", "IP", "iPhone", "27.0", "24A1", "")
@@ -755,8 +773,104 @@ def test_suspension_quiesces_then_always_resumes_after_failure(
         raise RuntimeError("copy failed")
 
     actions = [call[2] for call in runner.device_calls if call[:2] == ["device", "process"]]
-    assert actions == ["suspend", "resume"]
+    assert actions == ["launch", "resume"]
     assert waits == [True]
+
+
+def test_suspension_resumes_if_quiescence_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, snapshot_debugger: list[int]
+) -> None:
+    runner = RecordingRunner()
+    device = core.Device("CORE-1", "UDID-1", "IP", "iPhone", "27.0", "24A1", "")
+
+    def fail_quiescence() -> None:
+        raise RuntimeError("settle failed")
+
+    monkeypatch.setattr(device_shipping, "wait_for_backup_quiescence", fail_quiescence)
+    with (
+        pytest.raises(RuntimeError, match="settle failed"),
+        device_shipping.suspended_application(runner, tmp_path, device),
+    ):
+        pytest.fail("Do not copy before quiescence")
+    actions = [call[2] for call in runner.device_calls if call[:2] == ["device", "process"]]
+    assert actions == ["launch", "resume"]
+
+
+class BackgroundRestartRunner(RecordingRunner):
+    def __init__(self, restarted_pid: int | None) -> None:
+        super().__init__()
+        self.restarted_pid = restarted_pid
+        self.launched = False
+
+    def devicectl_json(
+        self,
+        arguments: list[str],
+        scratch: Path,
+        *,
+        check: bool = True,
+        timeout: int = 60,
+    ) -> tuple[object | None, subprocess.CompletedProcess[str]]:
+        payload, completed = super().devicectl_json(
+            arguments, scratch, check=check, timeout=timeout
+        )
+        if arguments[:3] == ["device", "process", "launch"]:
+            self.launched = True
+        if "processes" in arguments and self.launched:
+            running = (
+                [] if self.restarted_pid is None else [{"name": "WHOOP", "pid": self.restarted_pid}]
+            )
+            payload = {"result": {"runningProcesses": running}}
+        return payload, completed
+
+
+def test_backup_starts_paused_before_app_code_and_resumes_its_new_process(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    snapshot_debugger: list[int],
+) -> None:
+    runner = BackgroundRestartRunner(8765)
+    device = core.Device("CORE-1", "UDID-1", "IP", "iPhone", "27.0", "24A1", "")
+    monkeypatch.setattr(device_shipping, "wait_for_backup_quiescence", lambda: None)
+    with device_shipping.suspended_application(runner, tmp_path, device):
+        calls = [call for call in runner.device_calls if call[:2] == ["device", "process"]]
+        assert [call[2] for call in calls] == ["launch"]
+        assert "--no-activate" in calls[0] and "--terminate-existing" in calls[0]
+        assert "--start-stopped" in calls[0]
+        assert snapshot_debugger == [8765]
+    assert runner.device_calls[-1][runner.device_calls[-1].index("--pid") + 1] == "8765"
+
+
+def test_backup_does_not_copy_when_background_restart_has_no_process(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = BackgroundRestartRunner(None)
+    device = core.Device("CORE-1", "UDID-1", "IP", "iPhone", "27.0", "24A1", "")
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    with (
+        pytest.raises(core.ShippingError, match="did not start in the background"),
+        device_shipping.suspended_application(runner, tmp_path, device),
+    ):
+        pytest.fail("An unquiesced app must never be copied")
+    assert not any("suspend" in call or "resume" in call for call in runner.device_calls)
+
+
+def test_install_verification_launches_without_foreground_activation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = RecordingRunner()
+    device = core.Device("CORE-1", "UDID-1", "IP", "iPhone", "27.0", "24A1", "")
+    monkeypatch.setattr(device_shipping, "device_is_locked", lambda *_: False)
+    monkeypatch.setattr(device_shipping, "device_file_stamps", lambda *_: {})
+    monkeypatch.setattr(device_shipping, "file_stamps_advanced", lambda *_: True)
+    assert (
+        device_shipping.launch_and_verify(runner, tmp_path, device, {}, tmp_path / "manifest.json")
+        == 4321
+    )
+    launch = next(call for call in runner.device_calls if "launch" in call)
+    assert "--no-activate" in launch and "--terminate-existing" in launch
+    assert "--start-stopped" not in launch
 
 
 class ResumeFailureRunner(RecordingRunner):
@@ -777,7 +891,7 @@ class ResumeFailureRunner(RecordingRunner):
 
 
 def test_suspension_retries_resume_then_relaunches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, snapshot_debugger: list[int]
 ) -> None:
     runner = ResumeFailureRunner()
     device = core.Device("CORE-1", "UDID-1", "IP", "iPhone", "27.0", "24A1", "")
@@ -787,7 +901,9 @@ def test_suspension_retries_resume_then_relaunches(
         pass
 
     actions = [call[2] for call in runner.device_calls if call[:2] == ["device", "process"]]
-    assert actions == ["suspend", "resume", "resume", "launch"]
+    assert actions == ["launch", "resume", "resume", "launch"]
+    assert "--start-stopped" not in runner.device_calls[-1]
+    assert all("--no-activate" in call for call in runner.device_calls if "launch" in call)
 
 
 class BaselineRunner(RecordingRunner):
@@ -970,3 +1086,55 @@ def test_storage_does_not_hide_invalid_or_empty_capacity(tmp_path: Path, value: 
         environment.device_available_storage(
             StorageRunner(output=value), tmp_path, core.choose_device(device_payload())
         )
+
+
+def test_motion_calibration_preservation_allows_cleanup_but_never_lost_labels_or_buffers(
+    tmp_path: Path,
+) -> None:
+    before = tmp_path / "before"
+    after = tmp_path / "after"
+    before.mkdir()
+    after.mkdir()
+    session = {
+        "id": "synthetic",
+        "label": "Lifting",
+        "buffers": [{"sha256": "synthetic"}],
+        "phase": "needsCleanup",
+    }
+    write_json(before / "motion-calibration.json", {"schemaVersion": 1, "sessions": [session]})
+    updated = {**session, "phase": "complete"}
+    write_json(after / "motion-calibration.json", {"schemaVersion": 1, "sessions": [updated]})
+    pre = core.BackupResult(str(before), "", 11, "ok", 0, {}, {"motion-calibration.json": "test"})
+    post = replace(pre, path=str(after))
+    core.assert_motion_calibration_preserved(pre, post)
+    write_json(
+        after / "motion-calibration.json",
+        {"schemaVersion": 1, "sessions": [{**updated, "buffers": []}]},
+    )
+    with pytest.raises(core.IntegrityError, match="evidence"):
+        core.assert_motion_calibration_preserved(pre, post)
+    with pytest.raises(core.IntegrityError, match="lost the motion"):
+        core.assert_motion_calibration_preserved(pre, replace(post, hashes={}))
+
+
+def test_reconstructed_source_edges_are_exactly_preserved(tmp_path: Path) -> None:
+    before_path = tmp_path / "before.sqlite3"
+    after_path = tmp_path / "after.sqlite3"
+    for path, offset in ((before_path, 0), (after_path, 1)):
+        with sqlite3.connect(path) as connection:
+            connection.execute(
+                "CREATE TABLE whoop_frame_source (frame_packet_id TEXT PRIMARY KEY, "
+                "source_packet_id TEXT, source_offset INTEGER, source_length INTEGER)"
+            )
+            connection.execute(
+                "INSERT INTO whoop_frame_source VALUES ('frame', 'notification', ?, 62)",
+                (offset,),
+            )
+    before = core.BackupResult(
+        str(tmp_path), str(before_path), 12, "ok", 0, {"whoop_frame_source": 1}, {}
+    )
+    after = core.BackupResult(
+        str(tmp_path), str(after_path), 12, "ok", 0, {"whoop_frame_source": 1}, {}
+    )
+    with pytest.raises(core.IntegrityError, match="changed preinstall evidence"):
+        core.assert_database_rows_preserved(before, after)

@@ -11,6 +11,11 @@ enum WhoopBatteryPresentation {
         return level <= 20
     }
 
+    static func terminalIsFilled(level: Int?) -> Bool {
+        guard let level else { return false }
+        return level >= 100
+    }
+
     static func trackTone(level: Int?, isCharging: Bool) -> TrackTone {
         isCharging || isLow(level: level) ? .darkBehindWhite : .lightBehindBlack
     }
@@ -78,16 +83,22 @@ struct WhoopBatteryPercentIcon: View {
 
     private static let shellWidth: CGFloat = 29
     private static let shellHeight: CGFloat = 16
-    private static let shellRadius: CGFloat = 4.6
+    private static let shellRadius: CGFloat = 5.4
+
+    private var percentageFont: Font {
+        // Three digits plus the bolt overflow the shell at full size.
+        chargingStyleActive && percentageText.count > 2
+            ? Theme.Typography.batteryCompact : Theme.Typography.battery
+    }
 
     private var statusLabel: some View {
-        HStack(spacing: chargingContentExpansion * 0.25) {
+        HStack(spacing: chargingContentExpansion * -0.5) {
             HStack(spacing: -0.5) {
                 ForEach(Array(percentageText.enumerated()), id: \.offset) { _, digit in
                     Text(String(digit))
                 }
             }
-            .font(Theme.Typography.battery)
+            .font(percentageFont)
 
             Image(systemName: "bolt.fill")
                 .font(Theme.Icon.glyph)
@@ -120,7 +131,7 @@ struct WhoopBatteryPercentIcon: View {
                 topTrailingRadius: Theme.Layout.batteryTerminalRadius,
                 style: .continuous
             )
-            .fill(trackColor)
+            .fill(WhoopBatteryPresentation.terminalIsFilled(level: level) ? fillColor : trackColor)
             .frame(width: Theme.Layout.batteryTerminalWidth, height: Theme.Layout.batteryTerminalHeight)
         }
         .accessibilityHidden(true)

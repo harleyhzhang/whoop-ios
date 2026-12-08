@@ -1,7 +1,35 @@
 # Development history
 
+## October 31: durable framing, strict reads, and independent clock references
+
+- Promote the validated bounded CRC-aware parser to ordinary proprietary ingest,
+  preserving original notifications and schema-12 byte-slice provenance before
+  reconstructed history can be acknowledged. Reset stale connection fragments.
+- Require complete SQLite SELECTs and checked bindings for legacy backfills,
+  recent history, scalar/metadata reads and sleep inputs; query failure cannot
+  become a partial metric or a successful completion marker.
+- Keep read-only command-147 acquisition independent of retired motion controls.
+  Correlate connection/origin/RTT, expire references, retain provenance, and use
+  conservative uncertainty-aware wrist freshness without changing raw dates or
+  setting the strap clock. No exercise trials or sensor streaming added.
+
 A running log of verified capabilities and design decisions, moved out of the
 README. Newer entries are not guaranteed to be appended here; see the Git log.
+
+- October 31: retired unvalidated lifting classification and muscular-load
+  scaling. The final local estimate uses the existing private cardiovascular
+  curve, bounded recorded-HR exposure and zero for missing intervals. Actual
+  official values, including zero, remain preferred. Startup backfills the
+  v3 projection atomically in a new versioned metadata namespace, retaining
+  old estimates and all source evidence. Removed experimental recording UI and
+  sensor-start commands; OFF-only legacy cleanup and archived evidence remain.
+
+- October 30: added an explicitly started, labeled accel/gyro capture with time, byte and
+  buffer limits; durable cleanup across interruption; conservative R21 parsing;
+  and a read-only raw-axis export. Canonical backups retain the calibration
+  archive and reject lost labels or buffers. Strain math is unchanged: this
+  collects the missing evidence for a lifting-model repair, not a validated
+  replacement model. See [movement calibration](movement-calibration.md).
 
 - The SwiftUI dashboard and interaction design are installed on the paired iPhone.
 - The app can reconnect to the paired WHOOP 5, establish its encrypted
@@ -54,8 +82,8 @@ README. Newer entries are not guaranteed to be appended here; see the Git log.
   32 pt rounded semibold digits and 20 pt units (lowercase h/m, uppercase MS/BPM).
   Neutral cards have a subtle diagonal gradient and no carets, date subtitle,
   detail sheet, range picker, or provenance/coverage row.
-- Charts default to all history, from the earliest stored metric through the
-  published day. Full history is averaged into 31 equal-time buckets, retaining
+- Charts show a rolling year ending on the published day, starting later only
+  when less than a year is stored. The window is averaged into 31 equal-time buckets, retaining
   the same thin colored strokes centered between grey grid lines. Missing
   values are excluded from averages and empty buckets remain empty. Four
   equal-time white ladders average the original daily observations; duration
@@ -64,25 +92,23 @@ README. Newer entries are not guaranteed to be appended here; see the Git log.
   rules remain in force. Every headline belongs to one coherent published day;
   an unresolved sleep suppresses current headlines, and a later missed-sleep
   step day shows movement without carrying old sleep/recovery forward.
-- Strain prefers retained positive official scores on historical dates. Later
-  dates integrate direct HR with the experimental local cardiovascular curve
-  plus the user-selected rough muscular heuristic. The private calibration is
-  `whoop-strain-model.json`; Release phone builds require it and validate its
-  parameters and embedded hash alongside the existing five private assets.
-  Cardio and muscular loads combine before nonlinear scoring. The heuristic
-  uses low-step, awake set/rest-like HR patterns; it can miss lifting or confuse
-  it with other activity and does not infer reps or weights.
-- Local Strain requires 90% observed coverage (full day when complete, elapsed
-  time for today's score) and at least an hour observed. Long outages are capped
-  instead of extrapolated. Civil days use recorded timestamp/UTC-offset evidence,
-  independently of wake-anchored Steps keys; conflicting travel/DST offsets stay
-  missing. Official targets and raw samples are never overwritten.
-- Scoring runs on the independent dashboard reader queue. Versioned derivations,
-  component scores, coverage, input revision, and calibration persist through
-  the single writer in the existing metadata table, with no schema change.
-  Cached days invalidate for backfill and input changes. Foreground refreshes
-  and publication events update the rings/cards automatically; background BLE
-  collection and encrypted replication retain their existing lifecycle.
+- Strain prefers actual retained official scores, including zero. Other eligible
+  dates integrate observed HR with the private cardiovascular calibration in
+  `whoop-strain-model.json`. Release phone builds require and validate this
+  asset alongside the other private models. The prior lifting classifier and
+  engineering muscular-load multiplier are retired; there is no inferred
+  workout, reps, weight or muscular-load score.
+- Missing intervals contribute zero, without a coverage/duration gate. A valid
+  window with no usable HR returns zero. Each observation supports at most six
+  seconds; longer gaps reset HR smoothing. Coverage uses the full complete day
+  or elapsed current day. Civil dates follow recorded timestamp/offset evidence,
+  independently of wake-based Steps. Invalid parameters/windows and conflicting
+  offsets remain unknown; missing calibration is not replaced with a guess.
+- Startup and dashboard reads refresh the independent-reader projection. The
+  single writer atomically publishes estimates and a sorted backfill summary
+  in existing metadata, with engine/calibration provenance and input revisions.
+  New engine cache keys preserve prior versions. Identical inputs and scoring
+  time yield no repeated writes. Official targets and raw rows never change.
 - The visible label is simply **Strain** on the ring and card. Model provenance
   stays in the data. Values are local derivations, not an exact WHOOP formula.
 - The app has no haptics. Passive collection and background Bluetooth events
@@ -313,3 +339,24 @@ README. Newer entries are not guaranteed to be appended here; see the Git log.
   calibration, disconnect recovery, and stage models remain. Keep iCloud Backup
   enabled until the direct path has completed on the physical phone and the
   guarded phone recovery drill has passed there.
+
+### Bounded calibration transport repair
+
+Capture interpretation now reconstructs fragmented format-1 sensor frames from
+already durable notifications; original raw rows remain authoritative. A bounded
+read-only clock reference aligns labels without changing the strap clock or raw
+timestamps. Matching delayed history can repair the latest recording for ten
+minutes without restarting capture. Fragmented live traffic also participates in
+stop verification. Strain scoring and model coefficients remain unchanged.
+
+
+## 2026-10-31 — Explicit local-only migration rollback option
+
+Added an opt-in canonical shipping policy using the app's existing validated
+on-phone SQLite migration rollback and a retained recent off-phone checkpoint.
+It avoids live 6 GB pre/post transfers and SIGSTOP scene watchdogs, separately
+preserves the completed calibration journal, and binds local snapshot/schema/
+commit/archive evidence to resumable installation. Newest data remain protected
+only on phone until a later external backup; full-offphone remains the default.
+Small deployment metadata includes current versioned Strain backfill evidence;
+no model, raw data, UI or sensor policy changed.

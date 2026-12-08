@@ -73,11 +73,13 @@ extension WhoopStore {
         }
         var written = 0
         for night in nights.compactMap({ $0 }) {
-            let packets = historicalRRPackets(
-                database: database,
-                from: night.start.timeIntervalSince1970,
-                through: night.end.timeIntervalSince1970
-            )
+            guard
+                let packets = try? historicalRRPackets(
+                    database: database,
+                    from: night.start.timeIntervalSince1970,
+                    through: night.end.timeIntervalSince1970
+                )
+            else { continue }
             let estimate = WhoopRespiratoryRate.estimate(packets)
             if storeRespiratoryRate(estimate, dateKey: night.dateKey, sleepID: night.sleepID, database: database) {
                 written += 1

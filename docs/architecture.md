@@ -76,11 +76,32 @@ runtime decoding ahead of the external private-file replacement boundary.
   deletes, unknown offsets and moves between days all invalidate the relevant
   slices. Slice summaries persist alongside estimates, so relaunches also avoid
   rescanning unchanged history. First use builds the summaries once.
-  Civil timestamps/offsets define Strain days independently of wake-based Steps.
-  Dashboard reads begin on activation and publication updates refresh only
-  visible UI; a background relaunch does not trigger a view-model read.
-  Missing/conflicting evidence stays missing; current-day coverage is elapsed-time
-  coverage. Private calibration remains an embedded, hash-checked asset.
+  Recorded IANA timezone identifiers define Strain's civil days independently
+  of wake-based Steps. Their calendar rules resolve stale observation offsets
+  and 23/25-hour DST days without changing historical sample fields. Version-2
+  slice summaries and estimate signatures include timezone provenance, so a
+  timezone-only correction invalidates both caches. Intervals between differing
+  location observations remain ambiguous; a complete civil day must fit one
+  known location, and stored offsets outside that location's seasonal rules
+  keep the day unknown. Archives without identifiers retain the strict fixed-offset
+  fallback. New historical ingestion also resolves the nearest recorded IANA
+  identifier at the sample instant, correcting future civil step fallbacks;
+  existing wake-based Steps and published Sleep/Recovery date labels and
+  evidence gates are not rewritten by this projection.
+  Startup maintenance explicitly refreshes the projection, including background
+  launches; view-model reads still follow activation and visible publication.
+  The writer commits all changed estimates and their versioned backfill summary
+  in one transaction. New engine versions append a separate cache namespace;
+  old estimates, official values and raw observations remain intact.
+  The v3 scorer uses the existing private cardiovascular calibration only;
+  no inferred lifting or muscular-load contribution is applied. Actual official
+  values, including zero, take precedence. Each HR observation supports at most
+  six seconds, with smoothing reset across longer gaps. RHR is not an input to
+  this curve and is not an eligibility gate.
+  Missing intervals add zero Strain load; coverage remains measured and does not
+  suppress a valid accumulated score. Conflicting day offsets and invalid scoring
+  inputs remain unavailable. Current-day coverage uses elapsed time. Private
+  calibration remains an embedded, hash-checked asset.
 - `WhoopStorageReliability.swift` owns typed SQLite failures, lifecycle states,
   initialization retry policy, readiness fan-out, and the injectable packet
   persistence boundary.
@@ -111,6 +132,9 @@ runtime decoding ahead of the external private-file replacement boundary.
   the normal deployment-health reporter verifies the recovered store.
 - `WhoopBackfillPlanner.swift` owns bounded recovery history and the single-pass
   sleep-range index used by model backfills.
+- `WhoopQuietUpPolicy.swift` decides which strap `up` stretches inside a night
+  still look like sleep (sleep-level heart rate, no walking burst) and adds
+  only those to reported duration; evidence gates stay on explicit sleep.
 - `WhoopStore.swift` remains the persistence façade while schema migration,
   seed import, ingestion, step/sleep/recovery materialization, and diagnostics
   move behind focused collaborators one vertical slice at a time.
@@ -120,6 +144,18 @@ runtime decoding ahead of the external private-file replacement boundary.
 The direction of dependency is presentation → orchestration → pure policy and
 storage. Pure policy must not import SwiftUI, CoreBluetooth, or global clocks.
 Framework APIs belong behind small adapters so decisions can be unit tested.
+
+## Retained movement evidence and OFF-only recovery
+
+Experimental calibration controls and sensor-start commands are retired. The
+available labeled controls do not validate a lifting classifier or load score.
+`WhoopMotionCaptureState` decodes existing archives without relabeling evidence;
+`WhoopMotionCapture` can only recover a pending legacy producer with raw STOP
+82 and IMU OFF 106. History defers until that cleanup is verified. The preserved
+R21 decoder and committed-notification reassembly retain protocol provenance
+and partial-live-header protection. No new recording or high-rate streaming is
+started. Existing `motion-calibration.json` archives and raw rows remain in
+canonical backups. See [retained movement evidence](movement-calibration.md).
 
 ## Data flow
 
@@ -146,6 +182,23 @@ Battery transport follows the same coherence rule: a typed `BatteryObservation`
 carries level plus charging state from the serial transport snapshot through the
 probe into notification policy. Low-battery reminders require an explicit
 non-charging observation, so a charging strap cannot emit “Charge now.”
+
+Strap and PowerPack keep independent `WhoopBatteryState` instances. Both read
+standard charge-state characteristics when exposed; `WhoopBatteryGATT` shares
+read/subscribe behavior. The strap refreshes on its 30-second keepalive and
+foreground entry; PowerPack refreshes every 15 seconds while connected. Direct
+hardware state wins over percentage trends. The decoder follows the Bluetooth
+SIG [Battery Service 1.1](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/BAS_v1.1/out/en/index-en.html):
+external power alone is not proof of active charging, and inactive/discharging
+state takes precedence over power presence.
+
+Without hardware charge state, an increase infers charging for 120 seconds;
+flat readings cannot extend that estimate. Polling expires it even if no new
+notification arrives, while the last valid percentage stays visible. A new
+increase renews the estimate, a decrease clears it, and disconnects reset it.
+These estimates cannot detect physical attachment/removal immediately and may
+expire during very slow charging. Charging status is never restored from a
+cached percentage. The header renders each battery's own status.
 
 ## Storage representation
 
@@ -210,3 +263,39 @@ SwiftLint's type-checked `unused_declaration` analyzer rejects new production
 dead code against a reviewed baseline. The file-size gate scans both app source
 trees and tests; inherited oversized coordinators may only shrink from their
 explicit baselines.
+
+
+## Complete frames, complete reads, and clock authority
+
+Ordinary proprietary ingestion uses `WhoopFrameReassembler` before semantic
+routing. It validates both header CRC16 and frame CRC32, drains multiple frames,
+and separates streams by peripheral, characteristic and connection generation.
+Limits are 4 KiB per incomplete frame, 16 KiB per notification, eight streams,
+256 fragments and a two-second inter-fragment gap. Corruption resynchronizes
+only to a complete CRC-valid successor; disconnects discard partial state.
+Original notifications remain immutable raw rows. Schema 12 adds
+`whoop_frame_source`: completed reconstructed frames link to exact byte ranges,
+SHA-256 hashes and generation of their source notifications. The writer verifies
+all slices and the reconstructed bytes in the frame transaction; missing sources
+roll back. FIFO transactions, retry compaction and history failure propagation
+preserve durable-all-sources-before-ACK. Capture's OFF-only recovery shares the
+same parser and receives original notifications, avoiding duplicate replay.
+
+`SQLiteRead` owns strict prepare, parameter-count/bind checks, terminal
+`SQLITE_DONE`, finalization and scalar empty/NULL/zero distinctions. Sleep/raw
+backfills, recent history, HRV, recorded offsets, wake boundaries, scalar and
+metadata reads use complete results. A failed read cannot advance a completion
+marker or publish a prefix as a complete metric. Existing streaming transactions
+retain explicit terminal checks; no archive-retention policy changes.
+
+`WhoopDeviceClock` and its CoreBluetooth probe independently acquire read-only
+command 147, with no clock SET or sensor-start commands. References require the
+current peripheral/generation, matching command origin, successful result,
+monotonic/wall-time agreement and RTT <= 1 second. References expire after five
+minutes; normal refresh is four minutes, unsupported/failed retries at most once
+per minute. An append-only versioned metadata entry retains the raw-reply hash,
+offset, RTT and uncertainty. Wrist events use a conservative projected freshness
+bound including RTT, event quantization and drift, and reject out-of-order or
+delayed events. Missing/expired references leave wrist freshness unknown. Raw
+history timestamps and stored dates are untouched; reference offsets are never
+bulk-applied to historical data.

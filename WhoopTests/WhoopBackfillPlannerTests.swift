@@ -167,10 +167,9 @@ final class WhoopBackfillPlannerTests: XCTestCase {
 
     func testSleepRangeIndexPerformanceAtLongHistoryScale() {
         let rows: [SyntheticSleepRow] = (0..<250_000).map { (index: Int) in
-            SyntheticSleepRow(
-                timestamp: Double(index * 6),
-                isAsleep: (index / 4_800) % 3 == 1
-            )
+            let timestamp = Double(index * 6)
+            let isAsleep = (index / 4_800) % 3 == 1
+            return SyntheticSleepRow(timestamp: timestamp, isAsleep: isAsleep)
         }
         measure(metrics: [XCTClockMetric(), XCTMemoryMetric()]) {
             let ranges = WhoopBackfillPlanner.indexedSleepRanges(

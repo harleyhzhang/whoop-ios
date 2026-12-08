@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -23,19 +24,18 @@ from phone_shipping_core import (
     validate_backup,
     validate_deployment_health_report,
 )
+from phone_shipping_debugger import debugger_paused_application
 from phone_shipping_environment import CommandRunner
 
-# CoreDevice reports that a suspend signal was sent before the process and its
-# SQLite connections are necessarily quiescent.  Starting a multi-gigabyte
-# directory copy immediately can therefore capture the main database before a
-# final WAL write.  A short settle interval produced coherent snapshots on the
-# physical device where immediate copies did not.
+# Allow pending kernel writes to settle after the process is stopped. Exact
+# file metadata and SQLite checks still decide whether the snapshot is coherent.
 BACKUP_SUSPEND_QUIESCE_SECONDS = 5
 BACKUP_REQUIRED_FILES = ("sleep.sqlite3", "whoop-official-archive.sqlite3")
 BACKUP_OPTIONAL_FILES = (
     "sleep.sqlite3-wal",
     "sleep.sqlite3-shm",
     "storage-telemetry-v1.json",
+    "motion-calibration.json",
 )
 
 
@@ -56,6 +56,22 @@ def process_payload(runner: CommandRunner, scratch: Path, device: Device) -> obj
         scratch,
     )
     return payload if payload is not None else {}
+
+
+def background_launch_arguments(device: Device, *, start_stopped: bool = False) -> list[str]:
+    return [
+        "device",
+        "process",
+        "launch",
+        "--device",
+        device.identifier,
+        "--terminate-existing",
+        "--no-activate",
+        *(["--start-stopped"] if start_stopped else []),
+        BUNDLE_IDENTIFIER,
+        "--timeout",
+        "60",
+    ]
 
 
 def resume_or_relaunch_application(
@@ -82,17 +98,7 @@ def resume_or_relaunch_application(
             return
         diagnostics.append(completed.stderr.strip() or completed.stdout.strip())
     _, launch = runner.devicectl_json(
-        [
-            "device",
-            "process",
-            "launch",
-            "--device",
-            device.identifier,
-            "--terminate-existing",
-            BUNDLE_IDENTIFIER,
-            "--timeout",
-            "60",
-        ],
+        background_launch_arguments(device),
         scratch,
         check=False,
     )
@@ -107,24 +113,25 @@ def suspended_application(runner: CommandRunner, scratch: Path, device: Device) 
     pid = find_process_id(process_payload(runner, scratch, device))
     suspended = False
     if pid is not None:
-        runner.devicectl_json(
-            [
-                "device",
-                "process",
-                "suspend",
-                "--device",
-                device.identifier,
-                "--pid",
-                str(pid),
-                "--timeout",
-                "30",
-            ],
-            scratch,
-        )
+        # Stopping a running app can strand pending scene callbacks, even
+        # after a background restart. iOS then kills it and Bluetooth
+        # restoration starts a new writer. Start paused before app code runs.
+        runner.devicectl_json(background_launch_arguments(device, start_stopped=True), scratch)
+        for _ in range(15):
+            pid = find_process_id(process_payload(runner, scratch, device))
+            if pid is not None:
+                break
+            time.sleep(1)
+        if pid is None:
+            raise ShippingError("WHOOP did not start in the background before backup suspension.")
         suspended = True
-        wait_for_backup_quiescence()
     try:
-        yield
+        if suspended and pid is not None:
+            with debugger_paused_application(device, scratch, pid):
+                wait_for_backup_quiescence()
+                yield
+        else:
+            yield
     finally:
         if suspended and pid is not None:
             resume_or_relaunch_application(runner, scratch, device, pid)
@@ -327,6 +334,8 @@ def launch_and_verify(
     device: Device,
     before_stamps: dict[str, FileStamp],
     manifest_path: Path,
+    *,
+    force_storage_verification: bool = False,
 ) -> int:
     if device_is_locked(runner, scratch, device) is True:
         raise ResumeRequired(
@@ -334,21 +343,10 @@ def launch_and_verify(
             "The app is installed safely, but the iPhone must be unlocked before launch.",
             manifest_path,
         )
-    _, launch = runner.devicectl_json(
-        [
-            "device",
-            "process",
-            "launch",
-            "--device",
-            device.identifier,
-            "--terminate-existing",
-            BUNDLE_IDENTIFIER,
-            "--timeout",
-            "60",
-        ],
-        scratch,
-        check=False,
-    )
+    arguments = background_launch_arguments(device)
+    if force_storage_verification:
+        arguments[-3:-3] = ["--environment-variables", json.dumps({"WHOOP_VERIFY_STORAGE": "1"})]
+    _, launch = runner.devicectl_json(arguments, scratch, check=False)
     if launch.returncode != 0:
         diagnostics = f"{launch.stdout}\n{launch.stderr}".lower()
         if "lock" in diagnostics or device_is_locked(runner, scratch, device) is True:

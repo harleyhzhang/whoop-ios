@@ -73,19 +73,25 @@ if ! jq -e --argjson expected "$pr_changed_files" \
 fi
 
 validated_lines=0
+dependency_files=()
 while IFS= read -r file_entry; do
   filename="$(jq -r '.filename // empty' <<<"$file_entry")"
   status="$(jq -r '.status // empty' <<<"$file_entry")"
   patch="$(jq -r '.patch // empty' <<<"$file_entry")"
 
+  if [ "$status" != "modified" ]; then
+    fail "Dependabot may only modify existing allowlisted files; '$filename' is '$status'."
+  fi
+
   case "$filename" in
     .github/workflows/ios-ci.yml | .github/workflows/local-ci.yml) ;;
+    package.json | package-lock.json | pyproject.toml | uv.lock)
+      # Content is compared as parsed documents below; patches can be truncated.
+      dependency_files+=("$filename")
+      continue
+      ;;
     *) fail "Dependabot changed disallowed path '$filename'." ;;
   esac
-
-  if [ "$status" != "modified" ]; then
-    fail "Dependabot may only modify an existing allowlisted workflow; '$filename' is '$status'."
-  fi
 
   if [ -z "$patch" ]; then
     fail "Dependabot patch metadata is missing for '$filename'."
@@ -115,8 +121,16 @@ while IFS= read -r file_entry; do
   fi
 done < <(jq -c '.[]' "$pr_files_json")
 
-if [ "$validated_lines" -eq 0 ]; then
+if [ "${#dependency_files[@]}" -gt 0 ]; then
+  base_dir="${CI_DEPENDABOT_BASE_DIR:-}"
+  head_dir="${CI_DEPENDABOT_HEAD_DIR:-}"
+  if [ -z "$base_dir" ] || [ -z "$head_dir" ] || [ ! -d "$base_dir" ] || [ ! -d "$head_dir" ]; then
+    fail "Dependabot base and head manifest snapshots are required."
+  fi
+  python3 "$(dirname "$0")/check_dependabot_manifests.py" "$base_dir" "$head_dir" \
+    "${dependency_files[@]}" || exit 1
+elif [ "$validated_lines" -eq 0 ]; then
   fail "Dependabot supplied no allowlisted action-pin changes."
 fi
 
-echo "Trusted Dependabot action-pin update authored by $pr_author and initiated by $actor."
+echo "Trusted Dependabot update authored by $pr_author and initiated by $actor."

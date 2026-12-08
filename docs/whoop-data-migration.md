@@ -639,16 +639,20 @@ state file.
 - `fast` is restricted to presentation-only changes in `RootView.swift`,
   `DashboardComponents.swift`, `DashboardHeader.swift`,
   `DashboardChartGeometry.swift`, `MetricTrendCard.swift`, or the asset catalog.
-  Reuse a recent integrity-checked compact backup, install in place,
+  Retain the existing verified off-phone checkpoint, install in place,
   launch, confirm the process remains alive, and confirm the database or WAL
   modification time advances. Do not copy the complete database before or after
   this tier.
-- `protected` covers runtime, model, collector, lifecycle, and storage
-  implementation changes with no data-format or identity mechanics. It takes a
-  preinstall restore point, installs over Wi-Fi or USB, then verifies the app's
-  post-launch health report instead of copying the database back again.
+- `routine` covers runtime/model/collector/lifecycle updates with unchanged
+  storage and identity. Like `fast`, it checks checkpoint metadata and file
+  existence without rehashing old bytes or requiring a new full copy. Backup
+  dates stay unchanged; newer observations remain on the phone.
+- `protected` covers persistence, restore, backfill and existing-data rewrite
+  mechanics without a schema/identity change. Its full-offphone path creates
+  coherent pre/post restore points and checks preserved evidence.
 - `migration` covers schema SQL/versioning, app identity, signing,
-  entitlements, project configuration, divergence, and unclassified changes.
+  entitlements, and unclassified changes. Routine generated-project and build
+  version churn alone does not require migration protection.
   It supports Wi-Fi and USB with coherent compact pre/post snapshots plus exact
   raw evidence-row comparison. Free iPhone storage must be measurable through
   the paired device's USB or network disk-usage service before installation.
@@ -827,7 +831,7 @@ explicitly with `CODE_SIGN_STYLE=Manual`, `PROVISIONING_PROFILE_SPECIFIER`, and
 `CODE_SIGN_IDENTITY`. Verify the resulting bundle identifier, version,
 signature, embedded profile, and private-asset hashes before installation.
 
-The store currently targets schema 11. Its addition is a transactional UTC-day
+The store currently targets schema 12. Its addition is a transactional UTC-day
 revision/count index for incremental Strain reads, not the unrelated offline
 packet-compaction prototype. Initial index construction reads retained history
 once; raw evidence and score models remain unchanged. Before any non-empty schema upgrade, it
@@ -899,6 +903,26 @@ SELECT key, value FROM archive_metadata ORDER BY key;
 SQL
 ```
 
+### Explicit on-device rollback shipping option
+
+`Tools/ship_phone.sh --commit <merged-sha> --backup-policy on-device-migration`
+is an opt-in alternative to new full pre/post host copies. It uses the existing
+fail-closed SQLite online-backup before schema changes, retains the last trusted
+off-phone restore point, separately exports the small completed calibration
+journal, and requires a fresh commit-bound receipt for the local rollback,
+installed schema/integrity, official archive and nondecreasing table counts.
+No raw timestamp/data rewrite, uninstall, live-file-copy coherence bypass or
+persistent collector pause is involved. Default shipping stays full-offphone.
+
+This option deliberately has **local-only newest-data coverage** until the next
+external backup. It does not prove exact equality of every pre/post raw row on
+the Mac. Explicit operator selection of that protection difference is required;
+a generic wish to reduce verification is not selection. Its manifest/state
+record the prior off-phone coverage time and local-only receipt separately.
+If the target rollback file already exists, space is insufficient, cleanup is
+pending, archives differ or the receipt is missing/stale, fail closed. Follow
+only the new transaction's printed resume; never reinstall to work around it.
+
 Then verify behavior, not only row counts:
 
 - the app launches without a sample-data fallback;
@@ -909,9 +933,14 @@ Then verify behavior, not only row counts:
   in two columns (one for accessibility sizes); HRV collection, storage, and
   Recovery inputs continue while its dashboard chart is hidden;
 - Steps and Recovery keep official/local precedence and independent versions;
-- Strain keeps historical official targets and computes later days from direct
-  HR plus the rough muscular policy. Its versioned components, input revision,
-  calibration and coverage remain in metadata, while its UI label is just Strain;
+- Strain preserves actual official scores, including zero, and computes other
+  eligible dates from recorded cardiovascular HR exposure only. No inferred
+  lifting or muscular multiplier remains. Missing intervals add zero; invalid
+  windows and conflicting recorded offsets stay unknown. Startup atomically
+  backfills a new engine-version namespace while retaining old estimates,
+  input revisions, calibration and coverage. Its UI label remains Strain;
+- experimental recording controls and sensor-start commands are absent, while
+  saved calibration evidence and OFF-only legacy cleanup remain intact;
 - every chart shows one month with evenly centered vertical metric strokes and
   four average ladders; missing dates stay empty and there is no range/caret UI;
 - the installed sidecar hash matches `sourceDatabaseSHA256` in the official
@@ -1005,3 +1034,10 @@ fields, or let a dashboard choice decide what data survives.
 The practical consequence is to archive early, keep exact bytes and checksums,
 continue collecting locally, and treat every display metric as a replaceable
 projection over preserved evidence.
+
+
+Schema 12 adds `whoop_frame_source`, a foreign-keyed byte-range provenance table
+for reconstructed proprietary frames. Original raw packets and all historical,
+official and calibration evidence remain intact. Missing source notifications
+abort the frame transaction before a historical ACK. Canonical phone backups
+include the new table and compare existing source edges exactly across updates.

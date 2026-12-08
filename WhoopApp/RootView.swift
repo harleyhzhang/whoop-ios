@@ -1,18 +1,5 @@
 import SwiftUI
 
-enum DashboardCurrentDayPolicy {
-    static func displayedDay(
-        snapshot: DashboardHistorySnapshot,
-        metricsArePending: Bool
-    ) -> PublishedDashboardDay {
-        PublishedDashboardDay(
-            healthRecords: metricsArePending ? [] : snapshot.healthRecords,
-            stepRecords: metricsArePending ? [] : snapshot.stepRecords,
-            recoveryRecords: metricsArePending ? [] : snapshot.recoveryRecords
-        )
-    }
-}
-
 struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -33,8 +20,13 @@ struct RootView: View {
         }
         return DashboardCurrentDayPolicy.displayedDay(
             snapshot: history.snapshot,
+            provisional: provisionalDay,
             metricsArePending: sleepMetricsArePending
         )
+    }
+
+    private var provisionalDay: WhoopProvisionalDay? {
+        WhoopLaunchOverrides.provisionalDay ?? whoopCollector.provisionalSleep.day
     }
 
     private var sleepMetricsArePending: Bool {
@@ -97,7 +89,6 @@ struct RootView: View {
             WhoopRuntimeDiagnostics.shared.recordEvent("foreground")
             whoopCollector.refreshHistoricalData()
             powerPackMonitor.refresh()
-            WhoopStore.shared.writeSleepDiagnostics()
             replicaCoordinator.requestSync(reason: .foreground)
         }
         .onReceive(NotificationCenter.default.publisher(for: .whoopDailyHealthUpdated)) {
@@ -127,7 +118,8 @@ struct RootView: View {
         let referenceDate = publishedDay.date ?? currentDate
         let today = DayKey(date: currentDate, timeZone: .current).rawValue
         let projection = DashboardCardProjection(
-            snapshot: history.snapshot, published: publishedDay, referenceDate: referenceDate
+            snapshot: history.snapshot.overlaying(provisionalDay),
+            published: publishedDay, referenceDate: referenceDate
         ).withStrainFloor(log.strainFloor(on: today), on: today)
         return ZStack {
             Theme.Palette.canvas.ignoresSafeArea()
@@ -141,6 +133,7 @@ struct RootView: View {
                         isCharging: isCharging,
                         isConnected: isConnected,
                         powerPackBatteryLevel: powerPackBatteryLevel,
+                        powerPackIsCharging: powerPackMonitor.isCharging,
                         isPowerPackConnected: WhoopLaunchOverrides.powerPackBatteryLevel != nil
                             || powerPackMonitor.isConnected,
                         strapName: whoopCollector.deviceName == "—" ? nil : whoopCollector.deviceName,
@@ -191,7 +184,7 @@ struct RootView: View {
     private func syncWeb(now: Date = .now) {
         let today = DayKey(date: now, timeZone: .current).rawValue
         let projection = DashboardCardProjection(
-            snapshot: history.snapshot, published: publishedDay, referenceDate: now
+            snapshot: history.snapshot.overlaying(provisionalDay), published: publishedDay, referenceDate: now
         ).withStrainFloor(log.strainFloor(on: today), on: today)
         WebSync.shared.push(
             days: projection.days,

@@ -24,6 +24,7 @@ struct DashboardHeader: View {
     let isCharging: Bool
     let isConnected: Bool
     let powerPackBatteryLevel: Int?
+    var powerPackIsCharging = false
     var isPowerPackConnected = true
     var strapName: String?
     var strapFirmware: String?
@@ -93,14 +94,14 @@ struct DashboardHeader: View {
                     PowerPackStatusImage(batteryLevel: isPowerPackConnected ? powerPackBatteryLevel : nil)
                         .offset(x: 2)
 
-                    WhoopBatteryPercentIcon(level: powerPackBatteryLevel, isCharging: false)
+                    WhoopBatteryPercentIcon(level: powerPackBatteryLevel, isCharging: powerPackIsCharging)
                         .opacity(isPowerPackConnected ? 1 : Theme.Layout.staleOpacity)
                 }
             }
             .frame(minHeight: 36)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
-                "WHOOP \(isConnected ? "connected" : "disconnected"), battery \(batteryLevel.map { "\($0) percent" } ?? "unavailable")\(isCharging ? ", charging" : ""); PowerPack battery \(powerPackBatteryLevel.map { "\($0) percent" } ?? "unavailable")"
+                "WHOOP \(isConnected ? "connected" : "disconnected"), battery \(batteryLevel.map { "\($0) percent" } ?? "unavailable")\(isCharging ? ", charging" : ""); PowerPack battery \(powerPackBatteryLevel.map { "\($0) percent" } ?? "unavailable")\(powerPackIsCharging ? ", charging" : "")"
             )
             .accessibilityIdentifier("whoop.batteries")
         }

@@ -50,6 +50,10 @@ struct WhoopHistoricalMetadata: Equatable {
 /// testable, while production call sites can only construct known commands.
 enum WhoopCommand: Equatable {
     case clientHello
+    case readDeviceClock
+    case initializeDeviceClock(seconds: UInt32, subseconds: UInt16)
+    case stopRawMotion
+    case disableLiveIMU
     case requestHistory
     case acknowledgeHistoryChunk([UInt8])
     case realtimeSensors(enabled: Bool)
@@ -57,10 +61,15 @@ enum WhoopCommand: Equatable {
     case setAlarm(unix: UInt32)
     case disableAlarm
     case buzz
+    case stillnessNudge
 
     var opcode: UInt8 {
         switch self {
         case .clientHello: 0x91
+        case .readDeviceClock: 147
+        case .initializeDeviceClock: 146
+        case .stopRawMotion: 82
+        case .disableLiveIMU: 106
         case .requestHistory: 22
         case .acknowledgeHistoryChunk: 23
         case .realtimeSensors: 0x3F
@@ -68,6 +77,7 @@ enum WhoopCommand: Equatable {
         case .setAlarm: 66
         case .disableAlarm: 69
         case .buzz: 19
+        case .stillnessNudge: 19
         }
     }
 
@@ -76,7 +86,12 @@ enum WhoopCommand: Equatable {
 
     var payload: [UInt8] {
         switch self {
-        case .clientHello: [0x01]
+        case .clientHello, .stopRawMotion, .readDeviceClock: [0x01]
+        case .initializeDeviceClock(let seconds, let subseconds):
+            [0x01]
+                + (0..<4).map { UInt8(truncatingIfNeeded: seconds >> ($0 * 8)) }
+                + [UInt8(truncatingIfNeeded: subseconds), UInt8(truncatingIfNeeded: subseconds >> 8)]
+        case .disableLiveIMU: [0x01, 0x00]
         case .requestHistory: [0x00]
         case .acknowledgeHistoryChunk(let endData): [0x01] + endData
         case .realtimeSensors(let enabled), .realtimeHeartRate(let enabled):
@@ -88,6 +103,11 @@ enum WhoopCommand: Equatable {
                 + Self.waveform + [0x00, 0x00, 0x07, 30]
         case .disableAlarm: [0x02, 0xFF]
         case .buzz: [0x01] + Self.waveform + [0x00, 0x00, 0x01]
+        case .stillnessNudge:
+            // WHOOP 5 revision 1: eight DRV2605 effect slots, zero loop
+            // control and zero overall repeats. Three short clicks separated
+            // by 100 ms waits finish on the strap without phone timers.
+            [1, 1, 0x8A, 1, 0x8A, 1, 0, 0, 0, 0, 0, 0]
         }
     }
 
@@ -147,10 +167,8 @@ enum WhoopBluetoothPolicy {
     static func batteryLevelStatus(_ data: Data) -> BatteryStatus? {
         guard data.count >= 3 else { return nil }
         let powerState = UInt16(data[1]) | (UInt16(data[2]) << 8)
-        let wiredPower = (powerState >> 1) & 0b11
-        let wirelessPower = (powerState >> 3) & 0b11
         let chargeState = (powerState >> 5) & 0b11
-        if chargeState == 1 || wiredPower == 1 || wirelessPower == 1 { return .charging }
+        if chargeState == 1 { return .charging }
         if chargeState == 2 || chargeState == 3 { return .notCharging }
         return .unknown(rawValue: powerState)
     }
@@ -233,20 +251,30 @@ struct WhoopBatteryState {
     private(set) var status = BatteryStatus.unavailable
     private var hardwareStatus = BatteryStatus.unavailable
     private var previousLiveLevel: Int?
+    private var inferredChargingAt: Date?
+    static let inferenceLifetime: TimeInterval = 120
 
     init(cachedLevel: Int? = nil) {
         level = cachedLevel
     }
 
-    mutating func observe(_ observation: BatteryObservation) {
+    mutating func observe(_ observation: BatteryObservation, at date: Date = .now) {
+        expireInference(at: date)
         if observation.status.isExplicit {
             hardwareStatus = observation.status
         }
         if hardwareStatus.isExplicit {
             status = hardwareStatus
+            inferredChargingAt = nil
         } else if let currentLevel = observation.level, let previousLiveLevel {
-            if currentLevel > previousLiveLevel { status = .charging }
-            if currentLevel < previousLiveLevel { status = .notCharging }
+            if currentLevel > previousLiveLevel {
+                status = .charging
+                inferredChargingAt = date
+            }
+            if currentLevel < previousLiveLevel {
+                status = .notCharging
+                inferredChargingAt = nil
+            }
         }
         if let currentLevel = observation.level {
             level = currentLevel
@@ -254,9 +282,20 @@ struct WhoopBatteryState {
         }
     }
 
+    /// Flat readings do not prove the charger is still attached. Keep the
+    /// percentage, but retire a charging estimate without a recent increase.
+    mutating func expireInference(at date: Date = .now) {
+        guard let inferredChargingAt,
+            date.timeIntervalSince(inferredChargingAt) >= Self.inferenceLifetime
+        else { return }
+        status = .unavailable
+        self.inferredChargingAt = nil
+    }
+
     mutating func resetConnection() {
         hardwareStatus = .unavailable
         status = .unavailable
         previousLiveLevel = nil
+        inferredChargingAt = nil
     }
 }
